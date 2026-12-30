@@ -305,6 +305,25 @@
     </main>
   </div>
 
+  <!-- Обычный скрипт: переключатель Вход/Регистрация работает всегда -->
+  <script>
+    window.__authRegisterMode = false;
+    function setAuthMode(register) {
+      window.__authRegisterMode = register;
+      document.getElementById("tab-login").classList.toggle("active", !register);
+      document.getElementById("tab-reg").classList.toggle("active", register);
+      document.getElementById("reg-fields").classList.toggle("hidden", !register);
+      document.getElementById("auth-submit").textContent = register ? "Зарегистрироваться" : "Войти";
+      document.getElementById("auth-error").textContent = "";
+    }
+    document.getElementById("tab-login").addEventListener("click", () => setAuthMode(false));
+    document.getElementById("tab-reg").addEventListener("click", () => setAuthMode(true));
+    document.getElementById("reg-role").addEventListener("change", (e) => {
+      document.getElementById("lawyer-only-fields").classList.toggle("hidden", e.target.value !== "lawyer");
+    });
+  </script>
+
+  <!-- Модуль Firebase (только полные URL gstatic.com) -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
     import {
@@ -325,9 +344,16 @@
       appId: "ВСТАВЬ_APP_ID"
     };
 
-    const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
+    const $ = (id) => document.getElementById(id);
+
+    let app, auth, db;
+    try {
+      app = initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app);
+    } catch (err) {
+      $("auth-error").textContent = "Ошибка инициализации Firebase: " + err.message;
+    }
 
     let currentUser = null;
     let currentProfile = null;
@@ -343,27 +369,6 @@
     let activeCallId = null;
     const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
-    const $ = (id) => document.getElementById(id);
-
-    let isRegisterMode = false;
-    $("tab-login").onclick = () => {
-      isRegisterMode = false;
-      $("tab-login").classList.add("active");
-      $("tab-reg").classList.remove("active");
-      $("reg-fields").classList.add("hidden");
-      $("auth-submit").textContent = "Войти";
-    };
-    $("tab-reg").onclick = () => {
-      isRegisterMode = true;
-      $("tab-reg").classList.add("active");
-      $("tab-login").classList.remove("active");
-      $("reg-fields").classList.remove("hidden");
-      $("auth-submit").textContent = "Зарегистрироваться";
-    };
-    $("reg-role").onchange = (e) => {
-      $("lawyer-only-fields").classList.toggle("hidden", e.target.value !== "lawyer");
-    };
-
     async function generateAdvocatId() {
       const counterRef = doc(db, "meta", "counters");
       const nextNum = await runTransaction(db, async (tx) => {
@@ -377,12 +382,16 @@
 
     $("auth-form").onsubmit = async (e) => {
       e.preventDefault();
+      if (!auth || !db) {
+        $("auth-error").textContent = "Проверь firebaseConfig в index.html.";
+        return;
+      }
       $("auth-error").textContent = "";
       const email = $("auth-email").value.trim();
       const pass = $("auth-pass").value;
 
       try {
-        if (!isRegisterMode) {
+        if (!window.__authRegisterMode) {
           await signInWithEmailAndPassword(auth, email, pass);
         } else {
           const role = $("reg-role").value;
@@ -402,24 +411,26 @@
       }
     };
 
-    $("logout-btn").onclick = () => signOut(auth);
+    $("logout-btn").onclick = () => auth && signOut(auth);
 
-    onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        currentUser = null;
-        $("auth-view").classList.remove("hidden");
-        $("app-view").classList.add("hidden");
-        return;
-      }
-      currentUser = user;
-      const snap = await getDoc(doc(db, "users", user.uid));
-      currentProfile = snap.data() || { uid: user.uid, email: user.email, role: "lawyer", fullName: user.email };
+    if (auth) {
+      onAuthStateChanged(auth, async (user) => {
+        if (!user) {
+          currentUser = null;
+          $("auth-view").classList.remove("hidden");
+          $("app-view").classList.add("hidden");
+          return;
+        }
+        currentUser = user;
+        const snap = await getDoc(doc(db, "users", user.uid));
+        currentProfile = snap.data() || { uid: user.uid, email: user.email, role: "lawyer", fullName: user.email };
 
-      $("auth-view").classList.add("hidden");
-      $("app-view").classList.remove("hidden");
-      setupNavigation();
-      startListeners();
-    });
+        $("auth-view").classList.add("hidden");
+        $("app-view").classList.remove("hidden");
+        setupNavigation();
+        startListeners();
+      });
+    }
 
     function setupNavigation() {
       const nav = $("nav-menu");
