@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ADVOCAT PRO — MVP</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- ЭКРАН ВХОДА / РЕГИСТРАЦИИ -->
+  <div id="auth-view" class="auth-wrap">
+    <div class="auth-box">
+      <h1>ADVOCAT PRO</h1>
+      <p class="muted">Тестовый прототип (RU / UZ)</p>
+
+      <div class="tabs-row">
+        <button id="tab-login" class="btn active">Вход</button>
+        <button id="tab-reg" class="btn">Регистрация</button>
+      </div>
+
+      <form id="auth-form">
+        <div id="reg-fields" class="hidden">
+          <label>Роль</label>
+          <select id="reg-role">
+            <option value="lawyer">Адвокат</option>
+            <option value="client">Клиент</option>
+          </select>
+
+          <label>Ф.И.О.</label>
+          <input id="reg-name" type="text" placeholder="Алишер Каримов" />
+
+          <div id="lawyer-only-fields">
+            <label>Логин (без @)</label>
+            <input id="reg-login" type="text" placeholder="alisher_law" />
+            <label>Регион</label>
+            <input id="reg-region" type="text" placeholder="Ташкент" />
+            <label>Специализация</label>
+            <input id="reg-spec" type="text" placeholder="Гражданское / Экономическое" />
+          </div>
+        </div>
+
+        <label>Email</label>
+        <input id="auth-email" type="email" required placeholder="test@example.com" />
+
+        <label>Пароль</label>
+        <input id="auth-pass" type="password" required placeholder="Минимум 6 символов" />
+
+        <button type="submit" class="btn primary full" id="auth-submit">Войти</button>
+      </form>
+      <p id="auth-error" class="error-text"></p>
+    </div>
+  </div>
+
+  <!-- ОСНОВНОЕ ПРИЛОЖЕНИЕ -->
+  <div id="app-view" class="app-layout hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <strong>ADVOCAT PRO</strong>
+        <span id="user-badge" class="badge"></span>
+      </div>
+      <nav id="nav-menu" class="nav-list"></nav>
+      <button id="logout-btn" class="btn danger full">Выйти</button>
+    </aside>
+
+    <main class="content">
+      <!-- ВХОДЯЩИЙ ЗВОНОК -->
+      <div id="incoming-call-bar" class="call-banner hidden">
+        <span id="incoming-call-text">Входящий звонок...</span>
+        <div>
+          <button id="accept-call-btn" class="btn primary">Принять</button>
+          <button id="decline-call-btn" class="btn danger">Отклонить</button>
+        </div>
+      </div>
+
+      <!-- АКТИВНЫЙ ЗВОНОК -->
+      <div id="active-call-panel" class="card hidden">
+        <div class="row-between">
+          <strong id="call-status-label">Звонок...</strong>
+          <button id="hangup-call-btn" class="btn danger">Завершить</button>
+        </div>
+        <div class="video-grid">
+          <video id="local-video" autoplay playsinline muted></video>
+          <video id="remote-video" autoplay playsinline></video>
+        </div>
+      </div>
+
+      <!-- 1. ДАШБОРД АДВОКАТА -->
+      <section id="sec-dashboard" class="section">
+        <h2>Панель управления</h2>
+        <div class="stats-grid">
+          <div class="stat-card"><span class="muted">Клиенты</span><strong id="st-clients">0</strong></div>
+          <div class="stat-card"><span class="muted">Активные дела</span><strong id="st-cases">0</strong></div>
+          <div class="stat-card"><span class="muted">Задачи / Сроки</span><strong id="st-tasks">0</strong></div>
+          <div class="stat-card"><span class="muted">Уведомления</span><strong id="st-notifs">0</strong></div>
+        </div>
+        <div class="card">
+          <h3>Мой профиль адвоката</h3>
+          <p id="my-profile-info" class="muted"></p>
+        </div>
+        <div class="card">
+          <h3>Уведомления (без конфиденциальных деталей)</h3>
+          <div id="notif-list" class="list"></div>
+        </div>
+      </section>
+
+      <!-- 2. КЛИЕНТЫ И ДЕЛА -->
+      <section id="sec-cases" class="section hidden">
+        <h2>Клиенты и дела</h2>
+        <div class="two-col">
+          <div class="card">
+            <h3>Новый клиент</h3>
+            <form id="client-form">
+              <input id="cl-name" required placeholder="Ф.И.О. / Организация (тест)" />
+              <input id="cl-phone" placeholder="Телефон" />
+              <input id="cl-email" type="email" placeholder="Email клиента (для связи кабинета)" />
+              <input id="cl-contract" placeholder="№ Договора и Ордера" />
+              <input id="cl-amount" type="number" placeholder="Сумма договора (сум)" />
+              <button class="btn primary full" type="submit">Добавить клиента</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>Новое дело</h3>
+            <form id="case-form">
+              <select id="cs-client" required></select>
+              <input id="cs-number" required placeholder="Номер дела (напр. 2-1001-2601/45)" />
+              <input id="cs-title" required placeholder="Название / Суть дела" />
+              <select id="cs-category">
+                <option value="Гражданское">Гражданское</option>
+                <option value="Уголовное">Уголовное</option>
+                <option value="Экономическое">Экономическое</option>
+                <option value="Административное">Административное</option>
+              </select>
+              <input id="cs-court" placeholder="Суд / Инстанция" />
+              <input id="cs-collab" placeholder="ID коллег через запятую (ADV-000002)" />
+              <button class="btn primary full" type="submit">Создать дело</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Мои и совместные дела</h3>
+          <div id="cases-list" class="list"></div>
+        </div>
+      </section>
+
+      <!-- 3. КАЛЕНДАРЬ И СРОКИ -->
+      <section id="sec-calendar" class="section hidden">
+        <h2>Календарь и процессуальные сроки</h2>
+        <div class="card">
+          <form id="task-form" class="inline-form">
+            <select id="tk-case"></select>
+            <input id="tk-title" required placeholder="Событие (Суд, апелляция, оплата)" />
+            <select id="tk-type">
+              <option value="Суд (напомнить за 3д / 1д / 1ч)">Судебное заседание</option>
+              <option value="Апелляция (за 10 / 5 / 1д)">Апелляция / Кассация</option>
+              <option value="Оплата (за 3 / 1д)">Срок оплаты</option>
+            </select>
+            <input id="tk-date" type="datetime-local" required />
+            <button class="btn primary" type="submit">Добавить</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Ближайшие сроки</h3>
+          <div id="tasks-list" class="list"></div>
+        </div>
+      </section>
+
+      <!-- 4. CONNECT (КАТАЛОГ, ЧАТЫ, ГРУППЫ, ЗВОНКИ) -->
+      <section id="sec-connect" class="section hidden">
+        <h2>ADVOCAT PRO Connect</h2>
+        <div class="two-col">
+          <div class="card">
+            <h3>Каталог адвокатов</h3>
+            <input id="dir-search" placeholder="Поиск по ФИО, ADV-ID, @логину, региону..." />
+            <div id="directory-list" class="list" style="margin-top:10px;"></div>
+
+            <hr />
+            <h3>Создать проф. группу</h3>
+            <form id="group-form">
+              <input id="grp-title" required placeholder="Название группы (напр. Уголовное право РУз)" />
+              <input id="grp-members" placeholder="ADV-ID участников через запятую" />
+              <button class="btn full" type="submit">Создать группу</button>
+            </form>
+          </div>
+
+          <div class="card chat-box">
+            <div class="row-between">
+              <strong id="active-chat-title">Выберите чат слева</strong>
+              <div id="call-controls" class="hidden">
+                <button id="start-audio-btn" class="btn">Аудио</button>
+                <button id="start-video-btn" class="btn primary">Видео</button>
+              </div>
+            </div>
+            <div id="chats-tabs" class="chats-strip"></div>
+            <div id="messages-box" class="messages-area"></div>
+            <form id="msg-form" class="msg-input-row">
+              <input id="msg-input" placeholder="Сообщение..." autocomplete="off" />
+              <button class="btn primary" type="submit">Отправить</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. КАБИНЕТ КЛИЕНТА -->
+      <section id="sec-client-portal" class="section hidden">
+        <h2>Кабинет клиента</h2>
+        <div class="card">
+          <h3>Мои дела и статусы</h3>
+          <div id="client-cases-list" class="list"></div>
+        </div>
+        <div class="card">
+          <h3>Чат с адвокатом</h3>
+          <div id="client-chats-list" class="chats-strip"></div>
+          <div id="client-messages-box" class="messages-area"></div>
+          <form id="client-msg-form" class="msg-input-row">
+            <input id="client-msg-input" placeholder="Написать адвокату..." />
+            <button class="btn primary" type="submit">Отправить</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
