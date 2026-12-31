@@ -4157,32 +4157,82 @@ var apiErrors = {
   unavailable: "Сервис временно недоступен. Повторите позже.|Xizmat vaqtincha mavjud emas. Keyinroq urining."
 };
 async function api(path, data = {}, user = auth?.currentUser) {
-  const headers = { "Content-Type": "application/json", "X-Advocat": "1" };
-  if (user) headers.Authorization = "Bearer " + await user.getIdToken();
-  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), path === "registry" ? 55e3 : 22e3);
-  try {
-    const response = await fetch("/api/" + path, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(data),
-      credentials: "omit",
-      mode: "same-origin",
-      signal: ctrl.signal,
-      redirect: "error"
-    });
-    const result = await response.json().catch(() => null);
-    if (!response.ok || !result || typeof result !== "object") {
-      const code = result?.code || "unavailable";
-      throw Object.assign(new Error(T(apiErrors[code] || apiErrors.unavailable)), {
+  const cleanPath = String(path || "").replace(/^\/+/, "");
+  const currentUser = user || auth?.currentUser || null;
+
+  if (cleanPath === "auth" || cleanPath.startsWith("auth/")) {
+    const action = data?.action || cleanPath.split("/")[1] || "login";
+    const email = String(data?.email || "").trim();
+    const password = String(data?.password || "");
+
+    if (action === "logout" || action === "signout") {
+      if (A?.signOut && auth) await A.signOut(auth);
+      return { ok: true };
+    }
+
+    if (action === "reset" || action === "resetPassword") {
+      if (!email) fail("Укажите электронную почту.|Elektron pochtani kiriting.");
+      await A.sendPasswordResetEmail(auth, email);
+      return { ok: true, sent: true };
+    }
+
+    if (action === "register" || action === "signup") {
+      if (!email || !password) fail("Заполните email и пароль.|Email va parolni kiriting.");
+      const cred = await A.createUserWithEmailAndPassword(auth, email, password);
+      const u = cred.user;
+      if (db && F?.setDoc) {
+        await F.setDoc(
+          ref("people", u.uid),
+          {
+            id: u.uid,
+            email: u.email || email,
+            first: String(data?.first || "").trim(),
+            last: String(data?.last || "").trim(),
+            role: "client",
+            createdAt: now()
+          },
+          { merge: true }
+        );
+      }
+      return { ok: true, uid: u.uid };
+    }
+
+    if (!email || !password) fail("Заполните email и пароль.|Email va parolni kiriting.");
+    const cred = await A.signInWithEmailAndPassword(auth, email, password);
+    return { ok: true, uid: cred.user.uid };
+  }
+
+  if (cleanPath === "session" || cleanPath === "me") {
+    if (!currentUser) {
+      throw Object.assign(new Error(T("Требуется вход в аккаунт.|Hisobga kirish talab etiladi.")), {
         friendly: true,
-        code,
-        status: response.status
+        code: "unauthenticated",
+        status: 401
       });
     }
-    return result;
-  } finally {
-    clearTimeout(timer);
+    const token = await currentUser.getIdToken();
+    return { ok: true, uid: currentUser.uid, email: currentUser.email || "", token };
   }
+
+  // Для остальных путей без бэкенда: пишем/читаем напрямую в Firestore, если нужно
+  if (data && typeof data === "object" && data._collection && data._id) {
+    if (!currentUser) fail(noAccess);
+    if (data._op === "delete") {
+      await commit([del(data._collection, data._id)]);
+      return { ok: true, id: data._id };
+    }
+    const payload = { ...data };
+    delete payload._collection;
+    delete payload._id;
+    delete payload._op;
+    await commit([change(data._collection, data._id, payload)]);
+    return { ok: true, id: data._id };
+  }
+
+  throw Object.assign(
+    new Error(T("Этот раздел требует серверную часть, которой нет в режиме Firebase.|Bu bo‘lim Firebase rejimida qo‘llab-quvvatlanmaydi.")),
+    { friendly: true, code: "no_backend", status: 501 }
+  );
 }
 var activeSid = "";
 var sessionOff = null;
