@@ -9,6 +9,23 @@
 <link id="favicon" rel="icon" type="image/svg+xml">
 
 <style>
+
+/* Карта: локальные стили, опираются только на токены текущей темы. */
+.geo-map { height:clamp(320px,55vh,620px); width:100%; border:1px solid var(--line); border-radius:12px; background:var(--field); overflow:hidden; isolation:isolate; z-index:0; }
+.geo-map.leaflet-container { font:inherit; color:var(--fg); background:var(--field); }
+.dark .geo-map .leaflet-tile-pane { filter:brightness(.78) saturate(.75); }
+.geo-map .leaflet-control-zoom a, .geo-map .leaflet-popup-content-wrapper, .geo-map .leaflet-popup-tip,
+.geo-map .leaflet-tooltip, .geo-map .leaflet-control-attribution { background:var(--card); color:var(--fg); border-color:var(--line); }
+.geo-map .leaflet-control-zoom a:hover { background:var(--hover); color:var(--gold); }
+.geo-map .leaflet-control-attribution a, .geo-map .leaflet-popup-close-button { color:var(--gold); }
+.geo-map .leaflet-popup-content { margin:15px 19px; min-width:215px; }
+.geo-popup .btn { white-space:normal; min-height:36px; }
+.geo-popup .tags { flex-wrap:wrap; }
+.geo-map .geo-lawyer-point { stroke:var(--card); fill:var(--gold); }
+.geo-map .geo-client-point { stroke:var(--card); fill:var(--blue); }
+#geoNearby .card { min-width:0; }
+#geoNearby .actions { flex-wrap:wrap; }
+
 * {
   box-sizing: border-box;
 }
@@ -1819,6 +1836,20 @@ dialog .foot {
   }
 }
 
+#report { display: none; }
+@media print {
+  body:has(> #report) > :not(#report) { display: none !important; }
+  #report { display: block !important; color: #000; font: 11pt/1.4 serif; white-space: pre-wrap; }
+  #report ul { margin: 0 0 10px; padding-left: 18px; }
+  @page { size: A4; margin: 15mm; }
+  :root { color-scheme: light; }
+  html, body { background: #fff !important; height: auto !important; }
+  body::before, body::after, aside, .topbar, .veil, main button, main .actions, dialog, #toast { display: none !important; }
+  .shell, .workspace, main, .dash, .stack { display: block !important; margin: 0 !important; padding: 0 !important; width: auto !important; max-width: none !important; height: auto !important; overflow: visible !important; }
+  main, main * { color: #000 !important; text-shadow: none !important; box-shadow: none !important; animation: none !important; }
+  .card { background: #fff !important; border: 1px solid #bbb !important; padding: 12px !important; margin-bottom: 10px !important; break-inside: avoid; }
+  main button.rowitem { display: flex !important; }
+}
 </style>
 </head>
 <body>
@@ -2014,6 +2045,7 @@ const paths = {
   doc: 'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4',
   clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
   spark: 'M10 3q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9zM19 2v6M16 5h6M19 16v5M16.5 18.5h5',
+  map: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16',
   scale: 'M12 3v17m-5 1h10M3 7l9-2 9 2M5 7l-3 8h6L5 7m14 0-3 8h6l-3-8M2 15q3 4 6 0M16 15q3 4 6 0',
   feed: 'M3 4h18v16H3zM7 8h10M7 12h10M7 16h5',
   exit: 'M10 3H4v18h6M9 12h12m-5-5 5 5-5 5',
@@ -2191,6 +2223,394 @@ function safeUID(s) {
   );
 }
 
+// Карта адвокатов / Advokatlar xaritasi. Координаты клиента не отправляются в Firestore.
+const geoTitle = 'Карта адвокатов|Advokatlar xaritasi';
+const geoRegions = [
+  'г. Ташкент|Toshkent shahri', 'Ташкентская область|Toshkent viloyati',
+  'Кашкадарьинская область|Qashqadaryo viloyati', 'Самаркандская область|Samarqand viloyati',
+  'Бухарская область|Buxoro viloyati', 'Сурхандарьинская область|Surxondaryo viloyati',
+  'Андижанская область|Andijon viloyati', 'Ферганская область|Farg‘ona viloyati',
+  'Навоийская область|Navoiy viloyati', 'Джизакская область|Jizzax viloyati',
+  'Наманганская область|Namangan viloyati', 'Сырдарьинская область|Sirdaryo viloyati',
+  'Хорезмская область|Xorazm viloyati', 'Республика Каракалпакстан|Qoraqalpog‘iston Respublikasi'
+];
+const geoRegistryRegions = [
+  'г.Ташкент', 'Ташкентская область', 'Кашкадарьинская область', 'Самаркандская область',
+  'Бухарская область', 'Сурхандаринская область', 'Андижанская область', 'Ферганская область',
+  'Навоийская область', 'Джизакская область', 'Наманганская область', 'Сырдарьинская область',
+  'Харезмская область', 'Республика Каракалпакстан'
+];
+// Приблизительные обзорные рамки, не административные границы.
+const geoBounds = [
+  [[41.17,69.07],[41.41,69.43]], [[40.77,68.55],[42.30,71.25]],
+  [[38.00,64.02],[39.73,67.50]], [[39.0,65.55],[40.45,67.60]],
+  [[38.70,62.25],[41.10,65.65]], [[37.10,66.30],[39.20,68.55]],
+  [[40.38,71.80],[41.05,73.15]], [[39.85,70.50],[40.95,72.35]],
+  [[39.60,62.15],[42.85,66.90]], [[39.40,66.75],[41.10,69.10]],
+  [[40.72,70.45],[41.60,72.25]], [[40.15,68.05],[40.98,69.10]],
+  [[40.20,60.10],[41.92,62.30]], [[40.55,55.95],[45.65,62.85]]
+];
+const geoUzBounds = [[36.75,55.45],[46.15,73.65]];
+const GEO_LEASE = 90000, GEO_WRITE_MS = 20000, GEO_MOVE_KM = .075, GEO_LIMIT = 200;
+const geoRegion = (p) => {
+  const n = geoRegistryRegions.indexOf(p.regionName);
+  return n >= 0 ? n : Number.isInteger(p.region) && p.region >= 0 && p.region < geoRegions.length ? p.region : -1;
+};
+const geoVerified = (p) => professional(p) && p.verified === true && typeof p.license === 'string' &&
+  /^[A-Z0-9]{1,80}$/.test(p.license) && geoRegion(p) >= 0;
+const geoValidPoint = (p) => p && Number.isFinite(p.lat) && Math.abs(p.lat) <= 90 &&
+  Number.isFinite(p.lng) && Math.abs(p.lng) <= 180;
+const geoTime = (s) => s?.toMillis?.() || 0;
+function geoKm(a, b) {
+  const rad = Math.PI / 180, dlat = (b.lat-a.lat)*rad, dlng=(b.lng-a.lng)*rad;
+  const h = Math.sin(dlat/2)**2 + Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dlng/2)**2;
+  return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))));
+}
+const geoSupported = () => window.isSecureContext && !!navigator.geolocation;
+const geoDisclaimer = 'Включая геолокацию, вы соглашаетесь показывать свои текущие координаты авторизованным клиентам. Доступ действует только в открытой активной вкладке по HTTPS; при скрытии вкладки передача прекращается. При аварийном закрытии доступ к последней точке истекает автоматически примерно через 90 секунд.|Geolokatsiyani yoqsangiz, joriy koordinatalaringizni tizimga kirgan mijozlarga ko‘rsatishga rozilik berasiz. Faqat HTTPS orqali ochiq, faol oynada ishlaydi; oyna yashirilsa uzatish to‘xtaydi. Oyna to‘satdan yopilsa oxirgi nuqtaga ruxsat taxminan 90 soniyada tugaydi.';
+const geoOnLabel = 'На линии с гео|Geolokatsiya bilan onlayn';
+let geoShare = null, geoShareNotice = '', geoCleanupJob = Promise.resolve();
+const geoLocRef = (u) => ref('lawyerLocations',u);
+const geoPresenceRef = (u) => ref('geoPresence',u);
+function geoShareCard(p) {
+  const allowed = geoVerified(p), usable = allowed && geoSupported();
+  return `<div class="card stack"><h2>${T('Геолокация адвоката|Advokat geolokatsiyasi')}</h2>
+    <label class="check"><input type="checkbox" id="shareGeoOn" role="switch" ${geoShare?'checked':''} ${usable?'':'disabled'}>${T('Показать мою геопозицию клиентам|Geolokatsiyamni mijozlarga ko‘rsatish')}</label>
+    <div id="geoShareState" aria-live="polite">${geoShareStatus()}</div>
+    <div class="hint">${E(T(geoDisclaimer))}</div>
+    ${!allowed?`<p>${E(T('Для включения нужна верификация OWNER и лицензия, связанная с профилем.|Yoqish uchun OWNER tasdig‘i va profilga bog‘langan litsenziya kerak.'))}</p>`:!geoSupported()?`<p>${E(T('Геолокация недоступна: откройте сайт по HTTPS.|Geolokatsiya mavjud emas: saytni HTTPS orqali oching.'))}</p>`:''}</div>`;
+}
+function geoShareStatus() {
+  return (geoShare ? tag(geoShare.last && now()-geoShare.lastAt<GEO_LEASE ? geoOnLabel : 'Получение координат…|Koordinatalar olinmoqda…',geoShare.last&&now()-geoShare.lastAt<GEO_LEASE?'good':'wait') :
+    tag('Геопозиция скрыта|Geolokatsiya yashirilgan')) +
+    (geoShareNotice ? `<p>${E(T(geoShareNotice))}</p>` : '');
+}
+function geoPaintShare() {
+  const ch = $('#shareGeoOn'), state = $('#geoShareState');
+  if (ch) ch.checked = !!geoShare;
+  if (state) state.innerHTML = geoShareStatus();
+}
+function geoError(err) {
+  if (err?.code === 1) return 'Доступ к геолокации запрещён. Разрешите его в браузере.|Geolokatsiyaga ruxsat berilmadi. Brauzerda ruxsat bering.';
+  if (err?.code === 'permission-denied') return 'Нет прав Firestore для геолокации. Проверьте верификацию и правила карты.|Firestore geolokatsiya ruxsati yo‘q. Tasdiq va xarita qoidalarini tekshiring.';
+  if (err?.code === 'geo-busy') return 'Геопозиция уже передаётся из другой вкладки или устройства. Выключите её там или дождитесь истечения доступа.|Geolokatsiya boshqa oyna yoki qurilmadan uzatilmoqda. Uni u yerda o‘chiring yoki ruxsat tugashini kuting.';
+  return 'Не удалось получить или обновить геопозицию. Проверьте соединение и разрешение браузера.|Geolokatsiya olinmadi yoki yangilanmadi. Internet va brauzer ruxsatini tekshiring.';
+}
+function geoShareAlive(s) {
+  return geoShare === s && uid === s.owner && auth?.currentUser?.uid === s.owner &&
+    geoVerified(me()) && navigator.onLine && !document.hidden;
+}
+// Транзакция (не офлайн-очередь) и токен предотвращают повторную публикацию после выключения
+// и удаление точки другого устройства при завершении старой вкладки.
+function geoPublish(s) {
+  if (!geoShareAlive(s) || !s.fix || s.job || now()-s.fixAt > GEO_LEASE) return;
+  if (s.last) {
+    const elapsed = now()-s.lastAt, moved = geoKm(s.last,s.fix);
+    if ((elapsed < GEO_WRITE_MS && moved < GEO_MOVE_KM) || (elapsed < 45000 && moved < .005)) return;
+  }
+  const point = {...s.fix}, region = geoRegion(me());
+  const operation = F.runTransaction(db,async tx => {
+    const location = geoLocRef(s.owner), presence = geoPresenceRef(s.owner);
+    const old = await tx.get(location);
+    if (!geoShareAlive(s)) return false;
+    if (old.exists() && old.data().token !== s.token && geoTime(old.data().expiresAt)>now()) {
+      throw Object.assign(new Error('geo-busy'),{code:'geo-busy'});
+    }
+    const data = {uid:s.owner,region,online:true,token:s.token,
+      updatedAt:F.serverTimestamp(),expiresAt:F.Timestamp.fromMillis(now()+GEO_LEASE)};
+    tx.set(location,{...data,...point});
+    tx.set(presence,data);
+    return true;
+  });
+  s.job = operation;
+  operation.then(written => {
+    if (written && geoShareAlive(s)) { s.last = point; s.lastAt = now(); geoPaintShare(); }
+  }).catch(err => {
+    if (geoShare === s) geoStop(geoError(err));
+  }).finally(() => {
+    if (s.job === operation) s.job = null;
+    if (geoShareAlive(s) && s.fix && s.last && geoKm(s.last,s.fix)>=GEO_MOVE_KM) geoPublish(s);
+  });
+}
+function geoStop(notice = '') {
+  const s = geoShare;
+  geoShare = null;
+  geoShareNotice = notice;
+  geoPaintShare();
+  if (!s) return geoCleanupJob;
+  if (s.watch != null) navigator.geolocation.clearWatch(s.watch);
+  clearInterval(s.timer);
+  const cleanup = async () => {
+    if (s.job) await s.job.catch(()=>{});
+    if (auth?.currentUser?.uid !== s.owner || !navigator.onLine) throw new Error('geo-cleanup-unavailable');
+    await F.runTransaction(db,async tx => {
+      const location = geoLocRef(s.owner), presence = geoPresenceRef(s.owner);
+      const old = await tx.get(location);
+      if (old.exists() && old.data().token === s.token) { tx.delete(location); tx.delete(presence); }
+    });
+  };
+  geoCleanupJob = cleanup().catch(() => {
+    if (uid === s.owner && !geoShare) {
+      geoShareNotice = 'Передача остановлена. Если удаление не подтверждено сервером, доступ истечёт автоматически.|Uzatish to‘xtadi. Server o‘chirishni tasdiqlamasa, ruxsat avtomatik tugaydi.';
+      geoPaintShare();
+    }
+  });
+  return geoCleanupJob;
+}
+async function geoStart() {
+  if (geoShare) return;
+  if (!geoVerified(me()) || !geoSupported() || !navigator.onLine || document.hidden) {
+    geoShareNotice = 'Геолокация недоступна. Проверьте статус профиля, HTTPS и соединение.|Geolokatsiya mavjud emas. Profil holati, HTTPS va internetni tekshiring.';
+    geoPaintShare(); return;
+  }
+  const owner = uid;
+  await Promise.race([geoCleanupJob,new Promise(resolve=>setTimeout(resolve,3000))]);
+  if (geoShare || uid !== owner || !geoVerified(me()) || document.hidden || !$('#shareGeoOn')?.checked) return;
+  const s = geoShare = {owner,token:id(),watch:null,timer:null,fix:null,fixAt:0,last:null,lastAt:0,job:null,refreshing:false,region:geoRegion(me())};
+  geoShareNotice = '';
+  geoPaintShare();
+  const opts = {enableHighAccuracy:true,maximumAge:10000,timeout:20000};
+  const receive = pos => {
+    if (!geoShareAlive(s)) return;
+    const point = {lat:pos.coords.latitude,lng:pos.coords.longitude};
+    if (!geoValidPoint(point)) return;
+    s.fix = point; s.fixAt = now(); geoPublish(s);
+  };
+  const failed = err => { if (geoShare === s) geoStop(geoError(err)); };
+  try {
+    s.watch = navigator.geolocation.watchPosition(receive,failed,opts);
+    // Watch обычно сообщает изменения; у неподвижного устройства отдельно получаем свежий fix.
+    s.timer = setInterval(() => {
+      if (!geoShareAlive(s)) { if (geoShare === s) geoStop(); return; }
+      if (s.fix && now()-s.fixAt > 40000 && !s.refreshing) {
+        s.refreshing = true;
+        navigator.geolocation.getCurrentPosition(p=>{s.refreshing=false;receive(p);},e=>{s.refreshing=false;failed(e);},opts);
+      }
+      geoPublish(s);geoPaintShare();
+    },5000);
+  } catch(e) { failed(e); }
+}
+function geoGuardShare() {
+  if (geoShare && (!geoVerified(me()) || geoRegion(me())!==geoShare.region)) geoStop();
+}
+document.addEventListener('change',e=>{
+  if (e.target.id==='shareGeoOn') {
+    if (e.target.checked) geoStart().catch(err=>geoStop(geoError(err)));
+    else geoStop();
+  }
+  if (e.target.id==='geoRegion') geoSelectRegion(e.target.value);
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden && geoShare) geoStop('Вкладка скрыта; передача отключена.|Oyna yashirildi; uzatish o‘chirildi.');});
+window.addEventListener('offline',()=>{if(geoShare) geoStop('Нет соединения; передача остановлена.|Internet yo‘q; uzatish to‘xtadi.');geoClearRows();});
+window.addEventListener('online',()=>{if(view==='lawyerMap'&&uid) geoSubscribe(true);});
+window.addEventListener('pagehide',()=>{if(geoShare) geoStop();geoLeaveView();});
+window.addEventListener('pageshow',e=>{if(e.persisted&&uid)redraw();});
+
+// Клиентский экран. Подписка на индекс текущего присутствия; координаты запрашиваются
+// только для изменившихся активных документов, с серверной проверкой срока доступа.
+let geoMap = null, geoMapNode = null, geoLeaflet = null, geoLoader = null, geoTiles = null,
+    geoMarkers = new Map(), geoClientMarker = null, geoClient = null, geoClientNotice = '',
+    geoMapNotice = '', geoMapLoading = false, geoRegionFilter = '', geoOff = null, geoGen = 0,
+    geoRows = new Map(), geoSeen = new Map(), geoReading = new Map(), geoExpiries = new Map(), geoListNotice = '',
+    geoTimer = null, geoUserGen = 0, geoCount = 0;
+const geoClientRole = () => uid && me().role === 'client' && !me().blocked && !me().deleted;
+function geoMapView() {
+  return head(geoTitle,'Выберите регион и свяжитесь с адвокатом напрямую.|Hududni tanlang va advokat bilan bevosita bog‘laning.')+
+    `<div class="card stack"><div class="bar">
+    <label class="grow"><span>${T('Регион|Hudud')}</span><select id="geoRegion">${options(geoRegions,geoRegionFilter,'Весь Узбекистан|Butun O‘zbekiston')}</select></label>
+    <div class="actions">${B('geoCountry','Вся страна|Butun mamlakat','map')}${B('geoLocate','Моя геопозиция|Geolokatsiyam','pin')}${geoClient?B('geoHideClient','Скрыть мою точку|Nuqtamni yashirish','hide'):''}</div></div>
+    <p id="geoClientState" aria-live="polite">${E(T(geoClientNotice || 'Ваша геопозиция используется только на вашем устройстве для расчёта расстояний.|Geolokatsiyangiz masofani hisoblash uchun faqat qurilmangizda ishlatiladi.'))}</p>
+    <div id="geoMap" class="geo-map" aria-label="${E(T(geoTitle))}"></div>
+    <div id="geoMapState" aria-live="polite">${E(T(geoMapNotice))}</div></div>
+    <div class="card stack"><div class="between wrap"><h2>${T('Адвокат рядом|Yaqindagi advokat')}</h2><small id="geoListCount"></small></div>
+    <div id="geoNearby" class="grid"></div><p id="geoListState" aria-live="polite"></p></div>`;
+}
+function geoListRows() {
+  return [...geoRows.entries()].flatMap(([x,v])=>{
+    const p = person(x);
+    if (!geoVerified(p) || !geoValidPoint(v) || geoTime(v.expiresAt)<=now() || geoRegion(p)!==v.region ||
+        (geoRegionFilter!=='' && v.region!==+geoRegionFilter)) return [];
+    return [{x,p,v,km:geoClient?geoKm(geoClient,v):null}];
+  }).sort((a,b)=>geoClient?a.km-b.km:nameOf(a.p).localeCompare(nameOf(b.p),lang));
+}
+function geoLawyerInfo(row, popup=false) {
+  const {x,p,v,km}=row;
+  const full = [p.last,p.first].filter(Boolean).join(' ');
+  const dist = km==null?'':tag(lang==='ru'?`Рядом с вами (${km.toFixed(1)} км)`:`Sizga yaqin (${km.toFixed(1)} km)`,'info');
+  return `<div class="${popup?'geo-popup stack':'card stack'}"><div class="who">${avatar(p,popup?30:42)}<div class="name"><b>${E(full)}${badge(p)}</b><div class="sub">${E(T('Лицензия|Litsenziya'))}: ${E(p.license)}</div></div></div>
+    <div class="tags">${tag(geoRegions[v.region])}${tag(geoOnLabel,'good')}${isAway(p)?tag(awayText(p),'bad'):''}${dist}</div>
+    ${!popup?B('geoFocus:'+x,'На карте|Xaritada','map','btn sm'):''}
+    <div class="actions">${primary('request:'+x,'Отправить заявку|Ariza yuborish','send')}${B('dm:'+x,'Написать|Yozish','chat')}</div></div>`;
+}
+function geoPaintRows() {
+  if (view!=='lawyerMap'||!geoClientRole()) return;
+  const rows = geoListRows(), list=$('#geoNearby'), state=$('#geoListState'), countEl=$('#geoListCount');
+  if (list) list.innerHTML=rows.map(r=>geoLawyerInfo(r)).join('') || empty(geoListNotice?'Загрузка или данные недоступны|Yuklanmoqda yoki ma’lumotlar mavjud emas':'Нет адвокатов с доступной геопозицией|Geolokatsiyasi ochiq advokatlar yo‘q','','map');
+  if (countEl) countEl.textContent=String(rows.length);
+  if (state) state.textContent=T(geoListNotice || (geoCount>=GEO_LIMIT?'Показано до 200 активных записей. Выберите регион для уточнения.|200 tagacha faol yozuv ko‘rsatiladi. Aniqlashtirish uchun hududni tanlang.':geoClient?'Расстояние по прямой, не маршрут.|Masofa to‘g‘ri chiziq bo‘yicha, yo‘nalish emas.':'Разрешите свою геопозицию, чтобы сортировать по расстоянию.|Masofa bo‘yicha saralash uchun geolokatsiyangizga ruxsat bering.'));
+  geoPaintMarkers(rows);
+}
+function geoClearRows() {
+  geoRows.clear(); geoSeen.clear(); geoReading.clear(); geoExpiries.clear(); geoCount=0;
+  if (view==='lawyerMap') {geoListNotice='Нет соединения или данные ещё не загружены.|Internet yo‘q yoki ma’lumotlar hali yuklanmagan.';geoPaintRows();}
+}
+function geoUnsubscribe() {
+  ++geoGen; geoOff?.(); geoOff=null; clearInterval(geoTimer);geoTimer=null;
+  geoRows.clear();geoSeen.clear();geoReading.clear();geoExpiries.clear();geoCount=0;
+}
+function geoSubscribe(force=false) {
+  if (!geoClientRole()||view!=='lawyerMap'||(geoOff&&!force)) return;
+  geoUnsubscribe(); const gen=geoGen, owner=uid;
+  geoListNotice='Загрузка активных адвокатов…|Faol advokatlar yuklanmoqda…';
+  geoPaintRows();
+  const filters = [F.where('online','==',true),F.where('expiresAt','>',F.Timestamp.fromMillis(now()))];
+  if (geoRegionFilter!=='') filters.push(F.where('region','==',+geoRegionFilter));
+  const q=F.query(F.collection(db,'ap_geoPresence'),...filters,F.orderBy('expiresAt','desc'),F.limit(GEO_LIMIT));
+  const current=()=>gen===geoGen&&uid===owner&&view==='lawyerMap';
+  geoOff=F.onSnapshot(q,{includeMetadataChanges:true},snap=>{
+    if (!current()) return;
+    if (snap.metadata.fromCache || !navigator.onLine) {geoClearRows();return;}
+    geoCount=snap.size;geoListNotice='';
+    const ids=new Set();
+    for (const d of snap.docs) {
+      const v=d.data(), x=d.id;
+      if (!safeUID(x)||v.uid!==x||v.online!==true||geoTime(v.expiresAt)<=now()) continue;
+      ids.add(x); geoExpiries.set(x,geoTime(v.expiresAt));
+      const stamp=v.token+':'+geoTime(v.updatedAt);
+      if (geoSeen.get(x)===stamp) continue;
+      geoSeen.set(x,stamp);geoRows.delete(x);geoReading.set(x,stamp);
+      F.getDocFromServer(geoLocRef(x)).then(doc=>{
+        if (!current()||geoReading.get(x)!==stamp||!doc.exists()) return;
+        const loc=doc.data();
+        if (loc.uid===x&&loc.token===v.token&&loc.online===true&&loc.region===v.region&&geoValidPoint(loc)&&geoTime(loc.expiresAt)>now()) geoRows.set(x,loc);
+      }).catch(()=>{
+        if(current()&&geoReading.get(x)===stamp) geoRows.delete(x);
+      }).finally(()=>{if(current()&&geoReading.get(x)===stamp){geoReading.delete(x);geoPaintRows();}});
+    }
+    for (const x of geoSeen.keys()) if(!ids.has(x)){geoSeen.delete(x);geoRows.delete(x);geoReading.delete(x);geoExpiries.delete(x);}
+    geoPaintRows();
+  },err=>{
+    if (!current()) return;
+    geoClearRows();geoListNotice=err.code==='failed-precondition'?'Не созданы индексы Firestore для карты. Обратитесь к администратору.|Xarita uchun Firestore indekslari yaratilmagan. Administratorga murojaat qiling.':geoError(err);
+    geoPaintRows();
+  });
+  geoTimer=setInterval(()=>{
+    if (!current()) return;
+    let expired=false;
+    for(const [x,t] of geoExpiries) if(t<=now()){geoExpiries.delete(x);geoReading.delete(x);geoSeen.delete(x);geoRows.delete(x);expired=true;}
+    for(const [x,v] of geoRows) if(geoTime(v.expiresAt)<=now()){geoRows.delete(x);expired=true;}
+    if(expired) geoPaintRows();
+    // При достижении лимита исключаем из запроса истекшие записи, не перезапрашивая всё регулярно.
+    if(expired&&geoCount>=GEO_LIMIT) geoSubscribe(true);
+  },5000);
+}
+function geoLoadLeaflet() {
+  if (geoLoader) return geoLoader;
+  geoLoader=new Promise((resolve,reject)=>{
+    const css=document.createElement('link'), js=document.createElement('script');
+    css.rel='stylesheet';css.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';css.crossOrigin='anonymous';
+    css.integrity='sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=';
+    js.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';js.crossOrigin='anonymous';
+    js.integrity='sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
+    let cssReady=false,jsReady=false,done=false;
+    const timer=setTimeout(()=>failLoad(),15000);
+    const failLoad=()=>{if(done)return;done=true;clearTimeout(timer);css.remove();js.remove();reject(new Error('Leaflet'));};
+    const finish=()=>{if(!done&&cssReady&&jsReady&&window.L){done=true;clearTimeout(timer);resolve(window.L);}};
+    css.onload=()=>{cssReady=true;finish();};js.onload=()=>{jsReady=true;finish();};css.onerror=js.onerror=failLoad;
+    document.head.append(css,js);
+  }).catch(err=>{geoLoader=null;throw err;});
+  return geoLoader;
+}
+function geoMount(preserved) {
+  if(!geoClientRole()||view!=='lawyerMap') return;
+  const placeholder=$('#geoMap');
+  if(!placeholder)return;
+  if(preserved && geoMap && preserved!==placeholder) placeholder.replaceWith(preserved);
+  geoMapNode=$('#geoMap');
+  if(!geoMap && !geoMapLoading && !geoMapNotice.startsWith('Карта недоступна')) {
+    geoMapLoading=true;
+    geoMapNotice='Загрузка карты…|Xarita yuklanmoqda…';
+    $('#geoMapState').textContent=T(geoMapNotice);
+    geoLoadLeaflet().then(L=>{
+      if(view!=='lawyerMap'||!geoClientRole()||!$('#geoMap')||geoMap)return;
+      geoLeaflet=L;geoMapNode=$('#geoMap');
+      geoMap=L.map(geoMapNode,{minZoom:5,maxZoom:18,maxBounds:geoUzBounds,maxBoundsViscosity:.85});
+      geoTiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'}).addTo(geoMap);
+      let tileError=false;
+      geoTiles.on('tileerror',()=>{if(!tileError){tileError=true;geoMapNotice='Не удалось загрузить часть карты OpenStreetMap. Список остаётся доступен.|OpenStreetMap xaritasining bir qismi yuklanmadi. Ro‘yxat mavjud.';if($('#geoMapState'))$('#geoMapState').textContent=T(geoMapNotice);}});
+      geoTiles.on('load',()=>{if(tileError){tileError=false;geoMapNotice='';if($('#geoMapState'))$('#geoMapState').textContent='';}});
+      geoMapNotice='';$('#geoMapState').textContent='';
+      geoZoom();geoPaintRows();
+      if(geoClient&&geoRegionFilter===''&&LInside(geoClient))geoMap.setView([geoClient.lat,geoClient.lng],Math.max(geoMap.getZoom(),10));
+    }).catch(()=>{
+      geoMapNotice='Карта недоступна. Проверьте сеть и откройте раздел заново. Список адвокатов доступен отдельно.|Xarita mavjud emas. Internetni tekshirib, bo‘limni qayta oching. Advokatlar ro‘yxati alohida mavjud.';
+      if($('#geoMapState'))$('#geoMapState').textContent=T(geoMapNotice);
+    }).finally(()=>{geoMapLoading=false;});
+  } else if(geoMap) requestAnimationFrame(()=>geoMap?.invalidateSize({pan:false}));
+  geoSubscribe();geoPaintRows();
+}
+function geoZoom() {
+  if(!geoMap)return;
+  geoMap.fitBounds(geoRegionFilter===''?geoUzBounds:geoBounds[+geoRegionFilter],{padding:[10,10],animate:false});
+}
+function geoSelectRegion(x) {
+  if (x!==''&&(!/^\d+$/.test(x)||+x>=geoRegions.length))return;
+  geoRegionFilter=x;
+  if($('#geoRegion'))$('#geoRegion').value=x;
+  geoZoom();geoSubscribe(true);
+}
+function geoPaintMarkers(rows) {
+  if(!geoMap||!geoLeaflet)return;
+  const L=geoLeaflet, wanted=new Set(rows.map(r=>r.x));
+  for(const [x,m] of geoMarkers) if(!wanted.has(x)){m.remove();geoMarkers.delete(x);}
+  for(const row of rows) {
+    const {x,p,v}=row, coords=[v.lat,v.lng], html=geoLawyerInfo(row,true);
+    let m=geoMarkers.get(x);
+    if(!m){
+      m=L.circleMarker(coords,{radius:9,className:'geo-lawyer-point',weight:2,fillOpacity:.95}).addTo(geoMap);
+      m.bindPopup(html,{maxWidth:300});
+      m.on('popupopen',ev=>{
+        const el=ev.popup.getElement();
+        if(el&&!el.dataset.geoActions) {
+          el.dataset.geoActions='1';
+          el.addEventListener('click',e=>{
+            const b=e.target.closest('button[data-a]');
+            if(b&&!b.disabled){e.preventDefault();e.stopPropagation();action(b.dataset.a).catch(report);}
+          });
+        }
+      });
+      geoMarkers.set(x,m);
+    } else {m.setLatLng(coords);if(m.getPopup()?.getContent()!==html)m.setPopupContent(html);}
+  }
+  if(geoClient){
+    const coords=[geoClient.lat,geoClient.lng];
+    if(!geoClientMarker)geoClientMarker=L.circleMarker(coords,{radius:9,className:'geo-client-point',weight:3,fillOpacity:1}).addTo(geoMap);
+    else geoClientMarker.setLatLng(coords);
+    geoClientMarker.bindTooltip(E(T('Вы здесь|Siz shu yerdasiz')));
+  } else if(geoClientMarker){geoClientMarker.remove();geoClientMarker=null;}
+}
+function geoLocate() {
+  if(!geoClientRole())return;
+  const gen=++geoUserGen, owner=uid;
+  const active=()=>gen===geoUserGen&&uid===owner&&view==='lawyerMap';
+  if(!geoSupported()){geoClientNotice='Геолокация доступна только через HTTPS и с разрешения браузера.|Geolokatsiya faqat HTTPS va brauzer ruxsati bilan mavjud.';redraw();return;}
+  geoClientNotice='Получение вашей геопозиции…|Geolokatsiyangiz olinmoqda…';redraw();
+  navigator.geolocation.getCurrentPosition(pos=>{
+    if(!active())return;
+    const v={lat:pos.coords.latitude,lng:pos.coords.longitude};
+    if(!geoValidPoint(v))return;
+    geoClient=v;geoClientNotice=LInside(v)?'Ваша геопозиция не передаётся в Firestore.|Geolokatsiyangiz Firestore’ga yuborilmaydi.':'Вы за пределами обзорной карты Узбекистана. Расстояния рассчитаны, координаты не отправляются в Firestore.|Siz O‘zbekiston xaritasi doirasidan tashqaridasiz. Masofalar hisoblanadi, koordinatalar Firestore’ga yuborilmaydi.';
+    redraw();
+    if(geoMap&&LInside(v))geoMap.setView([v.lat,v.lng],Math.max(geoMap.getZoom(),10));
+  },err=>{if(active()){geoClient=null;geoClientNotice=geoError(err);redraw();}},{enableHighAccuracy:false,maximumAge:30000,timeout:15000});
+}
+function LInside(v){return v.lat>=geoUzBounds[0][0]&&v.lat<=geoUzBounds[1][0]&&v.lng>=geoUzBounds[0][1]&&v.lng<=geoUzBounds[1][1];}
+function geoLeaveView() {
+  geoUnsubscribe();++geoUserGen;geoClient=null;geoClientNotice='';geoListNotice='';geoRegionFilter='';
+  geoMap?.remove();geoMap=null;geoMapNode=null;geoMarkers.clear();geoClientMarker=null;geoMapNotice='';
+}
+
+
 // Один набор операций для демонстрации и Firestore. В облаке права определяют Security Rules.
 let uid = '',
   D = {},
@@ -2242,7 +2662,7 @@ function canManage(p, moderate = false) {
 const nameOf = (p) =>
   p.deleted
     ? T('Удалённый профиль|O‘chirilgan profil')
-    : [p.first, p.last].filter(Boolean).join(' ') || T('Участник|Ishtirokchi');
+    : ([p.first, p.last].filter(Boolean).join(' ') || T('Участник|Ishtirokchi')) + (isAway(p) ? ' · ' + T('Не на связи|Aloqada emas') : '');
 const name = (x) => nameOf(person(x)),
   activeCase = (c) => c && c.stage < 8;
 function all(k) {
@@ -2371,8 +2791,10 @@ function watchCloud() {
           return;
         }
         const fresh = { ...snap.data(), id: myId };
+        if (geoShare && (!geoVerified(fresh) || geoRegion(fresh)!==geoShare.region)) geoStop();
         if (fresh.blocked || fresh.deleted) {
           D.people = { [myId]: fresh };
+          geoStop(); geoLeaveView();
           stopWatch();
           close();
           endCall(false);
@@ -2393,6 +2815,7 @@ function watchCloud() {
   live.push(
     watcher('people', null, '', async () => {
       const p = me();
+      geoGuardShare();
       if (!p.id || p.blocked || p.deleted) return;
       if (access !== p.role || wasVerified !== p.verified) {
         close();
@@ -2473,6 +2896,11 @@ function mobileText(v) {
   return n;
 }
 async function bootstrap(u, d) {
+  const lic = d?.lic;
+  if (lic) {
+    const [last, ...rest] = lic.fullName.split(/\s+/);
+    d = { ...d, last, first: rest.join(' ') || last, phone: lic.phone };
+  }
   const first = u.displayName?.split(/\s+/) || [],
     p = {
       ...basePerson(
@@ -2481,8 +2909,9 @@ async function bootstrap(u, d) {
         d ? handleText(d.handle) : 'user_' + id().slice(0, 12)
       ),
       ...(isRoot(u) ? { root: true, role: 'owner' } : {}),
+      ...(lic ? { role: 'lawyer', adv: lic.id, license: lic.id, regionName: lic.region, orgName: lic.orgName || '' } : {}),
     };
-  const contact = priv(guard(u.email), d ? mobileText(d.phone) : '');
+  const contact = priv(guard(u.email), lic ? lic.phone : d ? mobileText(d.phone) : '');
   await F.runTransaction(db, async (tx) => {
     const profile = ref('people', u.uid),
       h = ref('handles', p.handle);
@@ -2491,6 +2920,11 @@ async function bootstrap(u, d) {
       fail(
         'Логин занят. Войдите с созданным паролем и измените логин в профиле.|Login band. Yaratilgan parol bilan kirib, profilingizda loginni yangilang.'
       );
+    if (lic) {
+      const taken = F.doc(db, 'ap_licenses', lic.id);
+      if ((await tx.get(taken)).exists()) fail('По этой лицензии аккаунт уже создан.|Bu litsenziya bo‘yicha hisob mavjud.');
+      tx.set(taken, { user: u.uid });
+    }
     tx.set(profile, p);
     tx.set(h, { user: u.uid });
     tx.set(ref('private', u.uid), contact);
@@ -2526,6 +2960,7 @@ async function openCloud(u, d = null) {
   let c = (await F.getDocFromServer(ref('private', u.uid))).data() || {};
   if (n !== authSeq || auth.currentUser?.uid !== u.uid) return;
   uid = u.uid;
+  F.setDoc(F.doc(db, 'ap_emails', u.email.toLowerCase()), { user: u.uid }).catch(console.warn);
   D = { people: { [uid]: p }, private: { [uid]: c } };
   if (p.blocked || p.deleted) {
     blocked();
@@ -2534,6 +2969,7 @@ async function openCloud(u, d = null) {
   if (['ru', 'uz'].includes(c.lang)) lang = c.lang;
   if (['light', 'dark'].includes(c.theme)) theme = c.theme;
   skin();
+  if (!(await startSession()) || n !== authSeq) return;
   go('home');
   watchCloud();
 }
@@ -2560,16 +2996,25 @@ async function signIn(d, googleMode = false) {
       return;
     }
     let result;
+    freshLogin = mode !== 'reset';
+    const asLawyer = mode === 'register' && regRole === 'lawyer';
+    if (asLawyer && (googleMode || !found || licId(d.license) !== found.id))
+      fail('Сначала найдите лицензию и зарегистрируйтесь по email.|Avval litsenziyani toping va email orqali ro‘yxatdan o‘ting.');
     if (googleMode) {
       const provider = new A.GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       result = await A.signInWithPopup(auth, provider);
     } else if (mode === 'register') {
       handleText(d.handle);
-      mobileText(d.phone);
+      if (!asLawyer) mobileText(d.phone);
       result = await A.createUserWithEmailAndPassword(auth, d.email, d.password);
     } else result = await A.signInWithEmailAndPassword(auth, d.email, d.password);
-    await openCloud(result.user, mode === 'register' && !googleMode ? d : null);
+    try {
+      await openCloud(result.user, mode === 'register' && !googleMode ? { ...d, lic: asLawyer ? found : null } : null);
+    } catch (e) {
+      if (asLawyer) await result.user.delete().catch(() => {});
+      throw e;
+    }
   } catch (e) {
     report(e);
   } finally {
@@ -2580,6 +3025,8 @@ async function signIn(d, googleMode = false) {
   }
 }
 function clearSession() {
+  geoStop(); geoLeaveView(); geoShareNotice = '';
+  stopSession();
   authSeq++;
   stopWatch();
   endCall(false);
@@ -2599,6 +3046,12 @@ function clearSession() {
   login();
 }
 async function logout() {
+  await Promise.race([geoStop(), new Promise(resolve=>setTimeout(resolve,4000))]);
+  if (uid) {
+    const sid = localStorage.getItem(sidKey());
+    stopSession();
+    if (sid) await F.deleteDoc(sessionRef(sid)).catch(console.warn);
+  }
   if (sessionCall) await endCall(true);
   clearSession();
   if (auth) await A.signOut(auth);
@@ -2639,6 +3092,165 @@ function story() {
   ][slide];
   return `<div class="enter"><div class="eyebrow">${T(texts[0])}</div><h2>${T(texts[1])}<br><em>${T(texts[2])}</em></h2></div><div class="slides">${[0, 1, 2].map((i) => `<button class="${i === slide ? 'active' : ''}" aria-label="${T('Слайд|Slayd')} ${i + 1}" data-a="slide:${i}"></button>`).join('')}</div>`;
 }
+const reasons = ['В суде|Sudda', 'Большая загрузка|Ish ko‘p', 'В отпуске|Ta’tilda', 'Другое|Boshqa'];
+const isAway = (p) => p?.role === 'lawyer' && p.away?.on;
+const awayText = (p) => T('Не на связи|Aloqada emas') + ' · ' + T(reasons[p.away.reason] || reasons[3]) + (p.away.until ? ' · ' + T('до|gacha') + ' ' + p.away.until : '');
+const roBadge = () => tag('Дело ведёт адвокат · клиенту только чтение|Ishni advokat yuritadi · mijoz faqat o‘qiydi', 'info');
+function awayCard(p) {
+  const a = p.away || {};
+  return `<div class="card stack"><h2>${T('Доступность|Mavjudlik')}</h2><label class="check"><input type="checkbox" id="awayOn" ${a.on ? 'checked' : ''}>${T('Не на связи (выключено — доступен для обращений)|Aloqada emas (o‘chiq — murojaat uchun ochiq)')}</label>${select('awayReason', 'Причина|Sabab', reasons, a.reason || 0)}<label><span>${T('Вернусь (необязательно)|Qaytish sanasi (ixtiyoriy)')}</span><input type="date" id="awayUntil" value="${E(a.until || '')}"></label></div>`;
+}
+document.addEventListener('change', (e) => {
+  if (!['awayOn', 'awayReason', 'awayUntil'].includes(e.target.id) && e.target.name !== 'awayReason') return;
+  const away = { on: $('#awayOn').checked, reason: +$('[name=awayReason]').value, until: $('#awayUntil').value };
+  commit([change('people', uid, { away })]).catch(report);
+});
+// Сессии
+let sessions = [], sessionOff = null, sessionJob = null, freshLogin = false;
+const sidKey = () => 'ap_sid_' + uid;
+const sessionRef = (sid) => F.doc(db, 'users', uid, 'sessions', sid);
+function deviceName() {
+  const u = navigator.userAgent;
+  return (/iPad|Tablet/.test(u) ? 'Планшет' : /Mobi/.test(u) ? 'Телефон' : 'Компьютер') + ' · ' + (/Edg\//.test(u) ? 'Edge' : /Firefox/.test(u) ? 'Firefox' : /Chrome/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : 'Browser');
+}
+async function revoked() {
+  await Promise.race([geoStop(),new Promise(resolve=>setTimeout(resolve,4000))]);
+  clearSession();
+  await A.signOut(auth);
+  toast('Сессия завершена с другого устройства|Seans boshqa qurilmadan yakunlandi');
+}
+function startSession() {
+  return (sessionJob ||= (async () => {
+    let sid = localStorage.getItem(sidKey());
+    if (freshLogin || !sid) {
+      sid = id();
+      await F.setDoc(sessionRef(sid), { device: deviceName(), at: now() });
+      localStorage.setItem(sidKey(), sid);
+      freshLogin = false;
+    } else if (!(await F.getDocFromServer(sessionRef(sid))).exists()) {
+      await revoked();
+      return false;
+    }
+    sessionOff = F.onSnapshot(F.collection(db, 'users', uid, 'sessions'), (snap) => {
+      sessions = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      if (!snap.metadata.fromCache && !sessions.some((v) => v.id === sid)) revoked().catch(report);
+      else if (view === 'profile') redraw();
+    }, report);
+    return true;
+  })().catch((e) => {
+    sessionJob = null;
+    throw e;
+  }));
+}
+function stopSession() {
+  sessionOff?.();
+  sessionOff = sessionJob = null;
+  sessions = [];
+}
+function sessionCard() {
+  const mine = localStorage.getItem(sidKey());
+  return `<div class="card stack"><h2>${T('Активные сессии|Faol seanslar')}</h2>${sessions.map((v) => `<div class="between"><div>${E(v.device)}<br><small>${stamp(v.at)}</small></div>${v.id === mine ? tag('Текущее устройство|Joriy qurilma', 'good') : B('endsession:' + v.id, 'Завершить сессию|Seansni yakunlash', 'exit')}</div>`).join('')}${B('endothers', 'Выйти со всех других устройств|Boshqa qurilmalardan chiqish', 'exit')}</div>`;
+}
+async function endSessions(one) {
+  const mine = localStorage.getItem(sidKey());
+  await Promise.all(sessions.filter((v) => v.id !== mine && (!one || v.id === one)).map((v) => F.deleteDoc(sessionRef(v.id))));
+}
+// Экспорт дела
+async function exportCase(c) {
+  if (!c) fail(noAccess);
+  const snap = await F.getDocs(F.collection(db, 'ap_rooms/' + c.id + '/messages'));
+  const msgs = snap.docs.map((d) => d.data()).sort((a, b) => a.at - b.at);
+  const l = person(c.lead), list = (rows) => `<ul>${rows.map((r) => `<li>${E(r)}</li>`).join('') || '<li>—</li>'}</ul>`;
+  const part = (title, rows) => `<h2>${T(title)}</h2>${list(rows)}`;
+  $('#report')?.remove();
+  const box = document.createElement('div');
+  box.id = 'report';
+  box.innerHTML = `<h1>${E(c.number)} · ${E(c.title)}</h1>` +
+    part('Дело|Ish', [T(cats[c.cat]), T(stages[c.stage]), T('Открыто|Ochilgan') + ': ' + (c.history[0] ? stamp(c.history[0].at) : '—'), T('Закрыто|Yopilgan') + ': ' + (c.stage >= 8 && c.history.length ? stamp(c.history.at(-1).at) : '—'), c.court || '—']) +
+    part('Адвокат|Advokat', [nameOf(l), T('Лицензия|Litsenziya') + ': ' + (l.license || '—'), l.regionName || T(regions[l.region]), l.orgName || '—']) +
+    part('Клиент|Mijoz', [customer(c)]) +
+    part('Этапы|Bosqichlar', stages.map((s, i) => (i <= c.stage ? '☑ ' : '☐ ') + T(s))) +
+    part('Хронология|Tarix', c.history.map((h) => stamp(h.at) + ' · ' + (h.stage != null ? T(stages[h.stage]) : h.text || T('Дело обновлено|Ish yangilandi')) + ' · ' + name(h.by))) +
+    part('Документы|Hujjatlar', c.docs.map((d) => (d.done ? '☑ ' : '☐ ') + (d.i != null ? T(d.label) : d.label))) +
+    part('Гонорар и оплаты|Gonorar va to‘lovlar', [T('Сумма|Summa') + ': ' + money(c.fee), T('Оплачено|To‘landi') + ': ' + money(c.paid), T('Остаток|Qoldiq') + ': ' + money(c.fee - c.paid), T('Расходы|Xarajat') + ': ' + money(c.cost)]) +
+    part('Сообщения (последние 100)|Xabarlar (oxirgi 100)', msgs.slice(-100).map((m) => stamp(m.at) + ' · ' + name(m.author) + ': ' + (m.text || '—')));
+  document.body.append(box);
+  window.print();
+}
+let regRole = 'client', found = null;
+const licId = (v) => String(v || '').toUpperCase().replace(/^\s*L(?=[\s\d-])/, '').replace(/[^A-Z0-9]/g, '');
+const getOne = async (col, key) => (await F.getDocFromServer(F.doc(db, col, key))).data();
+function regFields() {
+  const tabs = `<div class="actions">${B('regrole:client', 'Я клиент|Men mijozman', 'profile', 'tab ' + (regRole === 'client' ? 'on' : ''))}${B('regrole:lawyer', 'Я адвокат|Men advokatman', 'scale', 'tab ' + (regRole === 'lawyer' ? 'on' : ''))}</div>`;
+  if (regRole === 'client') return tabs + identityFields();
+  if (!registry) setTimeout(() => loadRegistry().catch(() => {}));
+  return tabs + `<small id="csvStatus">${E(csvStatus ? T(csvStatus) : '')}</small>` + field('license', 'Номер лицензии адвоката|Advokat litsenziyasi raqami', found?.id || '') + B('checklic', 'Найти по лицензии|Litsenziya bo‘yicha topish', 'search') +
+    (found ? `<div class="hint"><b>${E(found.fullName)}</b><br>${E(found.phone)}<br>${E(found.region)}</div>` + field('handle', 'Логин|Login', '', 'text', '', '@username') : '');
+}
+let registry = null, registryJob = null, csvStatus = '';
+function parseRegistry(text) {
+  const t = text.replace(/^\uFEFF/, '') + '\n';
+  const sep = t.slice(0, t.indexOf('\n')).includes(';') ? ';' : ',';
+  const rows = [];
+  let row = [], cell = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) c !== '"' ? (cell += c) : t[i + 1] === '"' ? (cell += t[++i]) : (q = false);
+    else if (c === '"' && !cell.trim()) { cell = ''; q = true; }
+    else if (c === sep || c === '\n') {
+      row.push(cell.trim());
+      cell = '';
+      if (c === '\n') { rows.push(row); row = []; }
+    } else if (c !== '\r') cell += c;
+  }
+  const head = rows.shift().map((v) => v.replace(/["\uFEFF]/g, '').trim());
+  const need = ['regNumber', 'fullName', 'status', 'phone', 'region'];
+  if (!need.every((k) => head.includes(k))) throw new Error('нет колонок / ustunlar yo‘q: ' + need.join(', '));
+  const map = new Map();
+  for (const r of rows) {
+    const at = (k) => r[head.indexOf(k)] || '';
+    const key = licId(at('regNumber'));
+    if (!key || !at('fullName')) continue;
+    const rec = { fullName: at('fullName'), phone: at('phone'), region: at('region'), orgName: at('contragentName'), status: at('status').toUpperCase() };
+    if (map.get(key)?.status !== 'LICENSED') map.set(key, rec);
+  }
+  if (!map.size) throw new Error('нет записей / yozuv yo‘q');
+  return map;
+}
+function showCsvStatus(text) {
+  csvStatus = text;
+  const el = $('#csvStatus');
+  if (el) el.textContent = T(text);
+}
+function loadRegistry() {
+  return (registryJob ||= (async () => {
+    showCsvStatus('Загрузка реестра…|Reyestr yuklanmoqda…');
+    let error = '';
+    for (const url of ['./lawyers.csv', '/lawyers.csv']) {
+      try {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        registry = parseRegistry(await res.text());
+        showCsvStatus(`Реестр загружен: ${registry.size} записей|Reyestr yuklandi: ${registry.size} ta yozuv`);
+        return registry;
+      } catch (e) {
+        error = url + ' — ' + e.message;
+      }
+    }
+    registryJob = null;
+    showCsvStatus(`Ошибка загрузки CSV: ${error}|CSV yuklanmadi: ${error}`);
+    fail(csvStatus);
+  })());
+}
+async function checkLicense() {
+  const key = licId($('#authform [name=license]').value);
+  if (!key) fail('Введите номер лицензии.|Litsenziya raqamini kiriting.');
+  found = null;
+  const r = (await loadRegistry()).get(key);
+  if (!r || r.status !== 'LICENSED') { login(); fail('Действующая лицензия не найдена.|Amaldagi litsenziya topilmadi.'); }
+  found = { ...r, id: key };
+  login();
+}
 function login() {
   let reg = mode === 'register',
     reset = mode === 'reset';
@@ -2646,10 +3258,10 @@ function login() {
  <section class="access"><header class="row">${switches()}</header><div class="sign enter ${reg ? 'register' : ''}">
  <h1>${T(reg ? 'Регистрация|Ro‘yxatdan o‘tish' : reset ? 'Восстановить пароль|Parolni tiklash' : 'Вход в кабинет|Kabinetga kirish')}</h1>
  <p>${reset ? T('Мы отправим на почту ссылку для смены пароля.|Parolni yangilash havolasini emailingizga yuboramiz.') : reg ? T('Уже есть аккаунт?|Hisobingiz bormi?') + ' ' + link('auth:login', 'Войти|Kirish') : T('Нет аккаунта?|Hisobingiz yo‘qmi?') + ' ' + link('auth:register', 'Зарегистрироваться|Ro‘yxatdan o‘tish')}</p>
- <form id="authform">${reg ? identityFields() : ''}
+ <form id="authform">${reg ? regFields() : ''}
  <label><span>${T('Электронная почта|Elektron pochta')}</span><div class="control">${I('mail', 20)}<input required type="email" autocomplete="email" name="email" maxlength="160" placeholder="name@example.com"></div></label>
  ${reset ? '' : `<div class="label"><div class="rowlabel"><label for="pass">${T('Пароль|Parol')}</label>${reg ? '' : link('auth:reset', 'Забыли пароль?|Parolni unutdingizmi?')}</div><div class="control">${I('lock', 20)}<input id="pass" name="password" required type="password" autocomplete="${reg ? 'new' : 'current'}-password" ${reg ? 'minlength="8"' : ''} maxlength="256" placeholder="${T(reg ? 'Минимум 8 символов|Kamida 8 ta belgi' : 'Введите пароль|Parolni kiriting')}">${X('eye', 'eye', 'Показать пароль|Parolni ko‘rsatish')}</div></div>`}
- ${reg ? `<small>${T('Вы начнёте как клиент. Заявку на статус адвоката можно подать в профиле.|Avval mijoz sifatida kirasiz. Advokatlik uchun profilingizda ariza bering.')}</small>` : ''}
+ 
  <button class="btn primary" type="submit">${T(reg ? 'Создать аккаунт|Hisob yaratish' : reset ? 'Отправить ссылку|Havolani yuborish' : 'Войти|Kirish')}${I('right', 21)}</button>
  </form><div class="sign-error" role="alert"></div>
  ${reset ? B('auth:login', 'Вернуться ко входу|Kirishga qaytish', 'left', 'link demo-link') : `<div class="or">${T('или|yoki')}</div><button class="btn full" data-a="google">${google}${T('Продолжить с Google|Google orqali davom etish')}</button>`}</div>
@@ -2673,6 +3285,8 @@ const palette = [
   ['#4c302d', '#f7c6be'],
 ];
 function avatar(p, size = 40) {
+  if (/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(p?.photo || ''))
+    return `<img alt="" src="${p.photo}" style="width:${size}px;height:${size}px;border-radius:50%;flex:none;object-fit:cover">`;
   let [bg, ink] = palette[p.avatar] || palette[0];
   let letters = p.deleted ? '–' : (p.first?.[0] || '') + (p.last?.[0] || '');
   return `<svg class="ava" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" fill="${bg}"/><path fill="${ink}" fill-opacity=".08" d="m0 0 48 48H0Z"/><text x="24" y="30" font-weight="750" font-size="16" text-anchor="middle" fill="${ink}">${E(letters.toUpperCase())}</text></svg>`;
@@ -2692,15 +3306,14 @@ const sections = {
   calendar: ['calendar', 'Календарь|Taqvim'],
   chat: ['chat', 'Сообщения|Xabarlar'],
   directory: ['scale', 'Адвокаты|Advokatlar'],
+  lawyerMap: ['map', geoTitle],
   feed: ['feed', 'Лента запросов|So‘rovlar'],
   requests: ['doc', 'Заявки|Arizalar'],
-  portals: ['portals', 'Порталы|Portallar'],
-  ai: ['spark', 'ИИ|SI'],
   admin: ['shield', 'Управление|Boshqaruv'],
   profile: ['profile', 'Профиль|Profil'],
   alerts: ['bell', 'Уведомления|Bildirishnomalar'],
 };
-const canSee = (k) => k in sections && (k !== 'clients' || law()) && (k !== 'admin' || isMod());
+const canSee = (k) => k in sections && (k !== 'clients' || law()) && (k !== 'admin' || isMod()) && (k !== 'lawyerMap' || geoClientRole());
 const pageTitle = (k) => (k === 'admin' && me().role === 'owner' ? 'Панель OWNER|OWNER paneli' : sections[k]?.[1]);
 const pending = () => all('requests').filter((r) => r.status === 'pending' && r.to === uid),
   apps = () => (management() ? all('applications').filter((a) => a.status === 'pending') : []);
@@ -2751,7 +3364,9 @@ function nav(k) {
   return `<button class="nav ${view === k ? 'selected' : ''}" data-a="go:${k}" ${view === k ? 'aria-current="page"' : ''}>${I(sections[k][0], 19)}${T(pageTitle(k))}${k === 'ai' ? `<span class="end">${tag('Скоро|Tez kunda', 'wait')}</span>` : count(n)}</button>`;
 }
 function go(k, x = '') {
-  view = canSee(k) ? k : 'home';
+  const next = canSee(k) ? k : 'home';
+  if (view === 'lawyerMap' && next !== 'lawyerMap') geoLeaveView();
+  view = next;
   focusId = x;
   filters = {};
   subtab = '';
@@ -2775,7 +3390,8 @@ const head = (l, sub = '', actions = '') =>
   `<div class="head"><div><h1>${E(T(l))}</h1>${sub ? `<p>${E(T(sub))}</p>` : ''}</div><div class="actions">${actions}</div></div>`;
 function redraw(animate = false) {
   if (!uid || !me().id || me().blocked || me().deleted) return;
-  if (!canSee(view)) view = 'home';
+  if (!canSee(view)) { if (view === 'lawyerMap') geoLeaveView(); view = 'home'; }
+  const preservedGeoMap = view === 'lawyerMap' && geoMap ? $('#geoMap') : null;
   let active = document.activeElement,
     scroll = $('.log'),
     sc = scroll ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight : 0,
@@ -2795,21 +3411,21 @@ function redraw(animate = false) {
     requests: requestsView,
     feed: feedView,
     directory: directoryView,
+    lawyerMap: geoMapView,
     profile: profileView,
     admin: adminView,
     chat: chatView,
-    ai: roadmap,
-    portals: portalsView,
     alerts: alertsView,
   };
   root.innerHTML = `<div class="shell ${drawer ? 'menu' : ''}"><button class="veil" data-a="menu" aria-label="${T('Меню|Menyu')}"></button><aside>${brand}<nav>
  <div class="group">${T('Кабинет|Kabinet')}</div>${['home', 'cases', 'clients', 'calendar', 'chat'].map(nav).join('')}
- <div class="group">${T('Платформа|Platforma')}</div>${['directory', 'feed', 'requests', 'portals', 'ai', 'admin'].map(nav).join('')}
+ <div class="group">${T('Платформа|Platforma')}</div>${['directory', 'lawyerMap', 'feed', 'requests', 'admin'].map(nav).join('')}
  </nav><div class="sidefoot">${nav('profile')}${B('logout', 'Выйти|Chiqish', 'exit', 'nav')}</div></aside>
  <div class="workspace"><header class="topbar">${X('menu', 'menu', 'Меню|Menyu', 'mobile')}
  <button class="search" data-a="search" aria-label="${T('Поиск|Qidiruv')}">${I('search', 20)}<span>${T('Поиск по кабинету|Kabinetda qidirish')}</span><kbd>Ctrl K</kbd></button><div class="end"></div>${switches()}${X('go:alerts', 'bell', 'Уведомления|Bildirishnomalar', a ? 'dot' : '')}
  <button data-a="go:profile" aria-label="${T('Профиль|Profil')}">${avatar(me(), 36)}</button></header>
  <main class="${animate ? 'enter' : ''}">${unavailable ? `<div class="hint red">${T('Часть данных недоступна. Проверьте права доступа и соединение.|Ayrim ma’lumotlar ochilmadi. Ruxsat va internetni tekshiring.')} ${link('retry', 'Обновить|Yangilash')}</div>` : ''}${views[view]()}</main></div></div>`;
+  if (view === 'lawyerMap') geoMount(preservedGeoMap);
   if (!animate) {
     $('aside').scrollTop = navY || 0;
     if ($('.threads')) $('.threads').scrollTop = tY || 0;
@@ -2932,7 +3548,7 @@ const copyLine = (v) =>
   `<div class="between"><code>${E(v)}</code>${X('copy:' + v, 'copy', 'Скопировать|Nusxalash')}</div>`;
 const infoPro = (p) =>
   keys([
-    ['Регион|Hudud', T(regions[p.region])],
+    ['Регион|Hudud', p.regionName ? E(p.regionName) : T(regions[p.region])],
     ['Специализация|Yo‘nalish', T(cats[p.spec])],
     ['Стаж|Tajriba', years(p.years)],
     ['Цена от|Boshlang‘ich narx', money(p.price)],
@@ -2952,15 +3568,16 @@ function profileView() {
  ${law() ? infoPro(p) + `<p>${E(p.bio)}</p>` : ''}</div>
  ${p.role === 'client' ? `<div class="card stack"><h2>${T('Статус адвоката|Advokat maqomi')}</h2>${a ? applicationCard(a) : `<p>${T('Получите ADV-ID после рассмотрения заявки администратором.|Arizangiz tasdiqlangach ADV-ID olasiz.')}</p>`}${!a || a.status !== 'pending' ? primary('apply', applyLabel, 'scale') : ''}</div>` : ''}</div>
  <div class="stack"><div class="card stack"><h2>${T('Настройки|Sozlamalar')}</h2><div class="between wrap">${T('Язык и тема|Til va mavzu')}<div class="row">${switches()}</div></div><div class="rule"></div>${reminderButton()}<p>${T('Локальные напоминания работают, пока вкладка открыта.|Mahalliy eslatmalar oyna ochiq bo‘lganida ishlaydi.')}</p>
- ${B('guide', 'Инструкция|Yo‘riqnoma', 'info')}${B('logout', 'Выйти из аккаунта|Hisobdan chiqish', 'exit')}</div><div class="hint">${T(safeText)}</div></div></div>`
+ ${B('guide', 'Инструкция|Yo‘riqnoma', 'info')}${B('logout', 'Выйти из аккаунта|Hisobdan chiqish', 'exit')}</div>${law() ? awayCard(p) + geoShareCard(p) : ''}${sessionCard()}<div class="hint">${T(safeText)}</div></div></div>`
   );
 }
+let photo = '';
 function editProfile() {
   let p = me(),
     c = myPrivate();
   modal(
     'Редактировать профиль|Profilni tahrirlash',
-    `<div class="actions avapick">${palette.map((_, i) => `<label><input aria-label="${T('Аватар|Surat')} ${i + 1}" type="radio" name="avatar" value="${i}" ${i === p.avatar ? 'checked' : ''}>${avatar({ ...p, avatar: i }, 42)}</label>`).join('')}</div>${identityFields(p, c)}${law() ? proFields(p) + field('bio', 'О себе|O‘zim haqimda', p.bio, 'area', 'optional') : ''}<small>${T(safeText)}</small>`,
+    `<div class="actions avapick">${palette.map((_, i) => `<label><input aria-label="${T('Аватар|Surat')} ${i + 1}" type="radio" name="avatar" value="${i}" ${i === p.avatar ? 'checked' : ''}>${avatar({ ...p, avatar: i }, 42)}</label>`).join('')}</div>${law() ? `<div class="hint">${E(p.last)} ${E(p.first)}<br>${T('ФИО изменить нельзя.|F.I.Sh. o‘zgartirilmaydi.')}</div>` + field('handle', 'Логин|Login', '@' + p.handle) + field('phone', 'Телефон|Telefon', c.phone, 'tel') : identityFields(p, c)}<label><span>${T('Фото профиля|Profil surati')}</span><input type="file" id="photo" accept="image/*"></label>${law() ? proFields(p) + field('bio', 'О себе|O‘zim haqimda', p.bio, 'area', 'optional') : ''}<small>${T(safeText)}</small>`,
     async (d) => {
       let handle = handleText(d.handle),
         ops = [],
@@ -2971,8 +3588,9 @@ function editProfile() {
           'people',
           uid,
           {
-            first: d.first,
-            last: d.last,
+            first: law() ? p.first : d.first,
+            last: law() ? p.last : d.last,
+            ...(photo ? { photo } : {}),
             avatar: +d.avatar,
             handle,
             ...(law() ? { ...proData(d), bio: d.bio } : {}),
@@ -2985,6 +3603,17 @@ function editProfile() {
       toast('Профиль обновлён|Profil yangilandi');
     }
   );
+  photo = '';
+  $('#photo').onchange = async (e) => {
+    try {
+      const img = await createImageBitmap(e.target.files[0]), cv = document.createElement('canvas'), m = Math.min(img.width, img.height);
+      cv.width = cv.height = 160;
+      cv.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, 160, 160);
+      photo = cv.toDataURL('image/jpeg', 0.8);
+    } catch {
+      toast('Не удалось открыть фото|Suratni ochib bo‘lmadi');
+    }
+  };
 }
 function applyForm() {
   let p = me(),
@@ -3215,10 +3844,38 @@ function adminAction(x, act) {
     ['remove', 'unverify'].includes(act)
   );
 }
+async function importRegistry(file) {
+  const rows = [];
+  let row = [], cell = '', q = false;
+  const t = (await file.text()).replace(/^\uFEFF/, '') + '\n';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) c !== '"' ? (cell += c) : t[i + 1] === '"' ? (cell += t[++i]) : (q = false);
+    else if (c === '"') q = true;
+    else if (c === ',' || c === '\n') {
+      row.push(cell.trim());
+      cell = '';
+      if (c === '\n') { rows.push(row); row = []; }
+    } else if (c !== '\r') cell += c;
+  }
+  const h = rows.shift(), at = (r, k) => r[h.indexOf(k)] || '';
+  if (!['regNumber', 'fullName', 'status', 'phone', 'region'].every((k) => h.includes(k))) fail('Неверный CSV.|CSV noto‘g‘ri.');
+  const list = rows.filter((r) => licId(at(r, 'regNumber')) && at(r, 'fullName'));
+  for (let i = 0; i < list.length; i += 400) {
+    const batch = F.writeBatch(db);
+    list.slice(i, i + 400).forEach((r) => batch.set(F.doc(db, 'ap_registry', licId(at(r, 'regNumber'))), { fullName: at(r, 'fullName'), phone: at(r, 'phone'), region: at(r, 'region'), orgName: at(r, 'contragentName'), status: at(r, 'status') }));
+    await batch.commit();
+  }
+  toast('Реестр загружен: ' + list.length + '|Reyestr yuklandi: ' + list.length);
+}
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'regfile' && me().role === 'owner') importRegistry(e.target.files[0]).catch(report);
+});
 function adminView() {
   let people = all('people').filter((p) => !p.deleted),
     tab = subtab || 'users';
-  return (
+  const upload = me().role === 'owner' ? `<div class="card stack"><h2>${T('Реестр адвокатов (CSV)|Advokatlar reyestri (CSV)')}</h2><input type="file" id="regfile" accept=".csv"></div>` : '';
+  return upload + (
     head(
       pageTitle('admin'),
       management()
@@ -3294,7 +3951,7 @@ const fromPrice = (p) => (lang === 'ru' ? 'от ' + money(p) : money(p) + 'dan')
 function lawyerCard(p, detail = false) {
   let self = p.id === uid;
   return `<div class="card law"><div class="between">${who(p.id, p.adv, 49)}${!detail ? X('lawyer:' + p.id, 'arrow', 'Открыть профиль|Profilni ochish') : ''}</div>
- ${ratingLine(p.id)}<div class="tags">${tag(cats[p.spec], 'info')}${tag(regions[p.region])}</div><p>${E(p.bio || T('Описание пока не добавлено.|Tavsif hali qo‘shilmagan.'))}</p>
+ ${ratingLine(p.id)}<div class="tags">${isAway(p) ? tag(awayText(p), 'bad') : ''}${roBadge()}${tag(cats[p.spec], 'info')}${tag(regions[p.region])}</div><p>${E(p.bio || T('Описание пока не добавлено.|Tavsif hali qo‘shilmagan.'))}</p>
  <div class="between"><strong>${years(p.years)}</strong><strong class="gold">${fromPrice(p.price)}</strong></div>
  <div class="bottom">${self ? B('go:profile', 'Мой профиль|Profilim', 'profile') : primary('request:' + p.id, 'Отправить заявку|Ariza yuborish', 'send') + X('dm:' + p.id, 'chat', 'Написать|Yozish')}</div></div>`;
 }
@@ -3325,7 +3982,7 @@ function directoryView() {
     head(
       'Каталог адвокатов|Advokatlar katalogi',
       'Выберите специалиста и предложите условия работы.|Mutaxassis tanlab, ish shartlarini taklif qiling.',
-      me().role === 'client' ? B('apply', applyLabel, 'scale') : ''
+      me().role === 'client' ? B('go:lawyerMap', geoTitle, 'map') + B('apply', applyLabel, 'scale') : ''
     ) +
     `<div class="bar">${queryBox('Имя, @логин или ADV-ID|Ism, @login yoki ADV-ID')}${filterSel('spec', cats, 'Специализация|Mutaxassislik')}${filterSel('region', regions, 'Регион|Hudud')}${filterSel('sort', { rating: 'По рейтингу|Reyting bo‘yicha', experience: 'По стажу|Tajriba bo‘yicha', price: 'Сначала дешевле|Arzonidan', high: 'Сначала дороже|Qimmatidan' }, '', 'rating')}</div>
  <div class="bar">${filterSel('stars', { 3: '3+ ★', 4: '4+ ★', 5: '5 ★' }, 'Любой рейтинг|Har qanday reyting')}${filterSel('exp', { 1: '1+', 3: '3+', 5: '5+', 10: '10+', 15: '15+' }, 'Стаж, лет|Tajriba, yil')}<input type="number" min="0" data-filter="cost" value="${E(filters.cost || '')}" placeholder="${T('Цена до, UZS|Narxgacha, UZS')}"><label class="check"><input type="checkbox" data-filter="verified" ${filters.verified ? 'checked' : ''}>${T('Только с галочкой OWNER|Faqat OWNER tasdig‘i bilan')}</label>${resetLink()}</div>
@@ -3429,7 +4086,7 @@ function requestForm(x, post = '') {
     lawyer = post ? uid : x;
   modal(
     post ? 'Предложить услуги|Xizmat taklif qilish' : 'Заявка адвокату|Advokatga ariza',
-    who(x) + workForm({ amount: source?.amount || p.price || '', due: source?.due, cat: source?.cat ?? p.spec }),
+    who(x) + (!post && isAway(p) ? `<div class="hint red">${E(awayText(p))}. ${T('Можно отправить заявку в очередь или|Arizani navbatga yuborish yoki')} ${link('go:directory', 'выбрать другого адвоката|boshqa advokatni tanlash')}</div>` : '') + workForm({ amount: source?.amount || p.price || '', due: source?.due, cat: source?.cat ?? p.spec }),
     async (d) => {
       let r = {
         ...workData(d),
@@ -3814,7 +4471,7 @@ function caseDetail(c) {
     .join('');
   return (
     link('go:cases', 'Все дела|Barcha ishlar', 'left') +
-    `<div class="head" style="margin-top:14px"><div><h1>${E(c.title)}</h1><div class="tags" style="margin-top:8px">${stage(c.stage)}${tag(cats[c.cat])}<code>${E(c.number)}</code></div></div><div class="actions">${own ? X('editCase:' + x, 'edit', 'Изменить|Tahrirlash') + B('share', 'Доступ|Ruxsat', 'users') : ''}${primary('room:' + x, 'Чат дела|Ish chati', 'chat')}</div></div>
+    `<div class="head" style="margin-top:14px"><div><h1>${E(c.title)}</h1><div class="tags" style="margin-top:8px">${stage(c.stage)}${tag(cats[c.cat])}<code>${E(c.number)}</code></div></div><div class="actions">${own ? X('editCase:' + x, 'edit', 'Изменить|Tahrirlash') + B('share', 'Доступ|Ruxsat', 'users') : ''}${B('print', 'Экспорт дела в PDF|Ishni PDF ga eksport', 'doc')}${primary('room:' + x, 'Чат дела|Ish chati', 'chat')}</div></div>
  <div class="dash"><div class="stack"><div class="card stack">${who(c.lead, T('Адвокат|Advokat') + ' · ' + (person(c.lead).adv || '—'))}${keys(
    [
      ['Клиент|Mijoz', customer(c)],
@@ -3835,10 +4492,8 @@ function caseDetail(c) {
  )}
  <div class="card stack"><h2>${T('История дела|Ish tarixi')}</h2><div>${history}</div></div></div>
  <div class="stack"><div class="card stack"><div class="between"><h2>${T('Документы|Hujjatlar')} · ${c.docs.filter((d) => d.done).length}/${c.docs.length}</h2>${edit ? X('addDoc', 'plus', 'Добавить документ|Hujjat qo‘shish') : ''}</div><div>${docs || empty('Нет документов|Hujjatlar yo‘q')}</div><small>${T('Только названия и статусы. Файлы не загружаются.|Faqat nom va holat. Fayl yuklanmaydi.')}</small></div>
- <div class="card stack"><div class="between"><h2>${T('Расчёты|Hisob-kitoblar')}</h2>${tag('Тест|Sinov', 'wait')}</div>${keys(
+ <div class="card stack"><div class="between"><h2>${T('Расчёты|Hisob-kitoblar')}</h2></div>${keys(
    [
-     ['Договор|Shartnoma', 'TEST-C-' + x.slice(-5)],
-     ['Ордер|Order', 'TEST-O-' + x.slice(-5)],
      ['Сумма|Summa', money(c.fee)],
      ['Оплачено|To‘landi', money(c.paid)],
      ['Остаток|Qoldiq', money(c.fee - c.paid)],
@@ -4065,6 +4720,16 @@ function openRoom(x) {
     redraw(true);
   }
 }
+async function findPeer(v) {
+  v = v.trim().toLowerCase();
+  const mail = /^[^@\s\/]+@[^@\s\/]+\.[^@\s\/]+$/.test(v), key = mail ? v : licId(v);
+  const hit = key && (await getOne(mail ? 'ap_emails' : 'ap_licenses', key));
+  const p = hit && (await getOne('ap_people', hit.user));
+  if (!p || hit.user === uid || (mail ? p.role !== 'client' : p.role !== 'lawyer'))
+    fail('Не найден. Введите лицензию адвоката или email клиента.|Topilmadi. Advokat litsenziyasi yoki mijoz emailini kiriting.');
+  D.people[hit.user] ||= { ...p, id: hit.user };
+  return D.people[hit.user];
+}
 async function direct(x) {
   if (!x || x === uid || person(x).blocked || person(x).deleted || muted()) fail(noAccess);
   let ids = [uid, x].sort(),
@@ -4074,11 +4739,11 @@ async function direct(x) {
   openRoom(k);
 }
 function chatForm(group = false) {
-  if (group && (!law() || !me().verified))
+  if (group && (!law() || !(me().verified || me().license)))
     fail(
       'Для профессиональной группы нужна верификация адвоката.|Professional guruh uchun advokat tasdig‘i kerak.'
     );
-  let canGroup = law() && me().verified;
+  let canGroup = law() && (me().verified || me().license);
   modal(
     group ? 'Профессиональная группа|Professional guruh' : 'Новый чат|Yangi chat',
     (canGroup
@@ -4092,18 +4757,18 @@ function chatForm(group = false) {
             '',
             'area',
             '',
-            'ADV-000001, @login'
+            'Номера лицензий через запятую|Litsenziya raqamlari'
           )
-        : field('peer', '@логин, ID или ADV-ID|@login, ID yoki ADV-ID', '', 'text', '', '@username') +
+        : field('peer', 'Лицензия адвоката или email клиента|Advokat litsenziyasi yoki mijoz emaili', '', 'text', '', '7066…  /  client@gmail.com') +
           link('go:directory', 'Найти адвоката|Advokat topish', 'search')),
     async (d) => {
       if (muted()) fail(noAccess);
-      if (!group) return direct(resolvePerson(d.peer).id);
+      if (!group) return direct((await findPeer(d.peer)).id);
       let peers = d.members
         .split(',')
-        .filter((s) => s.trim())
-        .map(resolvePerson);
-      if (!peers.length || peers.length > 5 || peers.some((p) => !professional(p) || !p.verified))
+        .filter((s) => s.trim());
+      peers = await Promise.all(peers.map(findPeer));
+      if (!peers.length || peers.length > 5 || peers.some((p) => !professional(p) || !(p.verified || p.license)))
         fail('Нужны ADV-ID проверенных адвокатов.|Tasdiqlangan advokatlarning ADV-ID lari kerak.');
       let x = id();
       await commit([
@@ -4444,47 +5109,6 @@ const ideas = [
     'Сопоставить материалы из текста, изображений и аудиозаписей.|Matn, tasvir va ovozli yozuvlardagi ma’lumotlarni solishtirish.',
   ],
 ];
-function roadmap() {
-  let render = (i) => {
-    let [ic, title, sub] = ideas[i],
-      voted = get(localKey('idea' + i)) === '1',
-      n = +get('idea' + i, 0);
-    return `<article class="card law"><div class="between"><span class="mark">${I(ic, 22)}</span>${tag(i < 6 ? 'Planned' : 'Roadmap', 'wait')}</div><h2>${T(title)}</h2><p>${T(sub)}</p><div class="between" style="margin-top:auto">${B('vote:' + i, voted ? 'Запрошено|So‘raldi' : 'Запросить в релиз|Relizga so‘rash', voted ? 'check' : 'plus', voted ? 'btn gold' : 'btn')}<b>${n}</b></div></article>`;
-  };
-  return (
-    head(
-      'ИИ · Скоро|SI · Tez kunda',
-      'Функции пока недоступны. Голоса хранятся в этом браузере.|Funksiyalar hali mavjud emas. Ovozlar shu brauzerda saqlanadi.'
-    ) +
-    `<div class="stack"><div class="hint">${T('Это концепции. Данные дел не направляются моделям. Результаты будущих инструментов должен утверждать адвокат.|Bu konsepsiyalar. Ish ma’lumotlari modellarga yuborilmaydi. Kelajakdagi natijalarni advokat tasdiqlashi kerak.')}</div><div class="grid">${ideas
-      .slice(0, 6)
-      .map((_, i) => render(i))
-      .join(
-        ''
-      )}</div><h2>GPT 6.3 Astra · ${T('концепции расширений|kengaytma konsepsiyalari')}</h2><div class="grid">${ideas
-      .slice(6)
-      .map((_, i) => render(i + 6))
-      .join('')}</div></div>`
-  );
-}
-function portalsView() {
-  return (
-    head(
-      pageTitle('portals'),
-      'Открываются в новой вкладке. Данные дела не передаются.|Yangi oynada ochiladi. Ish ma’lumotlari yuborilmaydi.'
-    ) +
-    `<div class="grid">${[
-      ['my.sud.uz', 'Судебные сервисы|Sud xizmatlari'],
-      ['lex.uz', 'Законодательство|Qonunchilik'],
-      ['e-advokat.uz', 'Кабинет адвоката|Advokat kabineti'],
-    ]
-      .map(
-        ([url, s]) =>
-          `<a class="card interactive stack" target="_blank" rel="noopener noreferrer" href="https://${url}/">${I('portals', 27)}<h2>${url.toUpperCase()}</h2><div class="between"><p>${T(s)}</p>${I('arrow')}</div></a>`
-      )
-      .join('')}</div>`
-  );
-}
 function guide() {
   let items = law()
     ? [
@@ -4590,7 +5214,14 @@ async function action(code) {
   switch (a) {
     case 'close':
       return close();
+    case 'regrole':
+      regRole = x;
+      found = null;
+      return login();
+    case 'checklic':
+      return checkLicense();
     case 'auth':
+      found = null;
       mode = x;
       return login();
     case 'slide':
@@ -4611,6 +5242,9 @@ async function action(code) {
       return signIn(null, true);
   }
   if (!uid) return;
+  if (a === 'print') return exportCase(personCase(focusId));
+  if (a === 'endsession') return endSessions(x);
+  if (a === 'endothers') return endSessions();
   const c = personCase(focusId),
     r = byId('rooms', roomId),
     m = raw(roomMsgs(roomId), x),
@@ -4635,6 +5269,18 @@ async function action(code) {
     case 'go':
       go(x);
       break;
+    case 'geoCountry':
+      return geoSelectRegion('');
+    case 'geoLocate':
+      return geoLocate();
+    case 'geoHideClient':
+      ++geoUserGen; geoClient=null; geoClientNotice=''; redraw(); return;
+    case 'geoFocus': {
+      const v=geoRows.get(x);
+      if(geoMap && v && geoTime(v.expiresAt)>now()) {geoMap.setView([v.lat,v.lng],Math.max(geoMap.getZoom(),12));geoMarkers.get(x)?.openPopup();}
+      else toast('Точка недоступна|Nuqta mavjud emas');
+      return;
+    }
     case 'menu':
       drawer = !drawer;
       $('.shell').classList.toggle('menu', drawer);
