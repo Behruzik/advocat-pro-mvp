@@ -3961,6 +3961,10 @@ function mergePeople() {
   const myself = me(), records = { ...D.directory };
   for (const [x, a] of Object.entries(D.accounts || {})) records[x] = { ...records[x], ...a };
   if (isMod()) for (const [x, s] of Object.entries(D.staff || {})) records[x] = { ...records[x], ...s };
+  for (const [x, g] of Object.entries(D.geo || {})) {
+    if (!(now() - g.at < GEO_TTL) || !Number.isFinite(g.lat) || !Number.isFinite(g.lng)) continue;
+    records[x] = { years: 0, price: 0, ...g, ...records[x], id: x, role: "lawyer", verified: true, licenseApproved: true, office: { lat: g.lat, lng: g.lng } };
+  }
   D.people = { ...records, [uid]: myself };
 }
 function watchCloud() {
@@ -4013,6 +4017,19 @@ function watchCloud() {
       if (uid === id2 && epoch === watchEpoch) report(err);
     }
   ));
+  live.push(F.onSnapshot(F.collection(db, "ap_geo"), (snap) => {
+    if (uid !== id2 || epoch !== watchEpoch) return;
+    D.geo = Object.fromEntries(snap.docs.filter((d) => safeUID(d.id)).map((d) => [d.id, d.data()]));
+    mergePeople();
+    queueRender();
+  }, (err) => {
+    if (uid === id2 && epoch === watchEpoch) report(err);
+  }));
+  const expire = setInterval(() => {
+    mergePeople();
+    if (["map", "directory"].includes(view)) queueRender();
+  }, 3e4);
+  live.push(() => clearInterval(expire));
   live.push(
     watcher("directory", null, "", () => {
       directoryReady = true;
@@ -4352,6 +4369,7 @@ async function signIn(d, googleMode = false) {
   }
 }
 function clearSession() {
+  if (share) stopShare();
   stopSession();
   authSeq++;
   stopWatch();
@@ -4850,6 +4868,55 @@ function professionalStatus(p, a) {
  ${a?.status === "pending" ? "" : B("apply", p.license ? "Изменить лицензию|Litsenziyani o‘zgartirish" : "Подтвердить лицензию|Litsenziyani tasdiqlash", "shield")}
  ${professional(p) && !p.city ? `<small>${T("Укажите город в профиле, чтобы появилась метка на карте.|Xaritada belgi paydo bo‘lishi uchun profilga shaharni kiriting.")}</small>` : ""}</section>`;
 }
+// Живая геолокация адвоката: ap_geo/{uid}. Точка считается актуальной 3 минуты.
+var share = null;
+var GEO_TTL = 18e4;
+function sendPoint() {
+  if (!share?.point || !professional(me())) return;
+  const p = me(), d = { ...share.point, at: now() };
+  for (const k of ["first", "last", "handle", "city", "region", "spec", "specs", "years", "price", "bio"])
+    if (p[k] !== void 0) d[k] = p[k];
+  share.sent = d.at;
+  F.setDoc(ref("geo", uid), d).catch((e) => {
+    stopShare();
+    report(e);
+  });
+}
+function startShare() {
+  if (!window.isSecureContext || !navigator.geolocation)
+    fail("Геолокация работает только по HTTPS.|Joylashuv faqat HTTPS orqali ishlaydi.");
+  share = { point: null, sent: 0 };
+  share.watch = navigator.geolocation.watchPosition((g) => {
+    if (!share) return;
+    share.point = { lat: g.coords.latitude, lng: g.coords.longitude };
+    if (now() - share.sent > 15e3) sendPoint();
+  }, () => {
+    stopShare();
+    toast("Нет доступа к геолокации. Разрешите её в браузере.|Joylashuvga ruxsat yo‘q. Brauzerda ruxsat bering.");
+  }, { enableHighAccuracy: true });
+  share.timer = setInterval(sendPoint, 3e4);
+}
+function stopShare() {
+  if (!share) return;
+  navigator.geolocation.clearWatch(share.watch);
+  clearInterval(share.timer);
+  share = null;
+  if (uid) F.deleteDoc(ref("geo", uid)).catch(() => {
+  });
+  redraw();
+}
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#shareGeo")) return;
+  try {
+    share ? stopShare() : startShare();
+    redraw();
+  } catch (error) {
+    report(error);
+  }
+});
+function shareCard() {
+  return `<div class="card stack"><h2>${T("Моя точка на карте|Xaritadagi nuqtam")}</h2>${professional(me()) ? `<button type="button" class="btn primary" id="shareGeo">${share ? T("Выключить геолокацию|Joylashuvni o‘chirish") : T("Показывать клиентам|Mijozlarga ko‘rsatish")}</button><small>${T("Пока включено, клиенты видят ваше точное местоположение. Не закрывайте страницу.|Yoqilgan paytda mijozlar aniq joylashuvingizni ko‘radi. Sahifani yopmang.")}</small>` : `<small>${T("Доступно после проверки лицензии.|Litsenziya tasdiqlangach ochiladi.")}</small>`}</div>`;
+}
 function profileView() {
   let p = me(), c = myPrivate(), a = raw("applications", uid);
   return head(
@@ -4865,7 +4932,7 @@ function profileView() {
  ${law() ? infoPro(p) + ratingLine(uid) + `<p>${E(p.bio)}</p>` : ""}</div>${professionalStatus(p, a)}
  ${p.role === "client" ? `<div class="card stack"><h2>${T("Статус адвоката|Advokat maqomi")}</h2>${a ? applicationCard(a) : `<p>${T("Получите ADV-ID после рассмотрения заявки администратором.|Arizangiz tasdiqlangach ADV-ID olasiz.")}</p>`}${!a || a.status !== "pending" ? primary("apply", applyLabel, "scale") : ""}</div>` : ""}</div>
  <div class="stack"><div class="card stack"><h2>${T("Настройки|Sozlamalar")}</h2><div class="between wrap">${T("Язык и тема|Til va mavzu")}<div class="row">${switches()}</div></div><div class="rule"></div>${reminderButton()}<p>${T("Напоминания работают, пока вкладка открыта.|Eslatmalar oyna ochiq bo‘lganida ishlaydi.")}</p>
- ${B("guide", "Инструкция|Yo‘riqnoma", "info")}${B("logout", "Выйти из аккаунта|Hisobdan chiqish", "exit")}</div>${law() ? awayCard(p) : ""}${sessionCard()}<div class="hint">${T(safeText)}</div></div></div>`;
+ ${B("guide", "Инструкция|Yo‘riqnoma", "info")}${B("logout", "Выйти из аккаунта|Hisobdan chiqish", "exit")}</div>${law() ? awayCard(p) : ""}${isLawRole(p) ? shareCard() : ""}${sessionCard()}<div class="hint">${T(safeText)}</div></div></div>`;
 }
 var photo = "";
 function editProfile() {
