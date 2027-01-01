@@ -3959,6 +3959,7 @@ var watchEpoch = 0;
 var directoryReady = false;
 function mergePeople() {
   const myself = me(), records = { ...D.directory };
+  for (const [x, a] of Object.entries(D.accounts || {})) records[x] = { ...records[x], ...a };
   if (isMod()) for (const [x, s] of Object.entries(D.staff || {})) records[x] = { ...records[x], ...s };
   D.people = { ...records, [uid]: myself };
 }
@@ -3998,6 +3999,20 @@ function watchCloud() {
       }
     )
   );
+  // Панель OWNER/ADMIN: без сервера ap_directory не заполняется, поэтому читаем все профили из ap_people.
+  D.accounts = {};
+  if (management()) live.push(F.onSnapshot(
+    F.collection(db, "ap_people"),
+    (snap) => {
+      if (uid !== id2 || epoch !== watchEpoch) return;
+      D.accounts = Object.fromEntries(snap.docs.filter((d) => safeUID(d.id)).map((d) => [d.id, { ...d.data(), id: d.id }]));
+      mergePeople();
+      queueRender();
+    },
+    (err) => {
+      if (uid === id2 && epoch === watchEpoch) report(err);
+    }
+  ));
   live.push(
     watcher("directory", null, "", () => {
       directoryReady = true;
@@ -5109,7 +5124,7 @@ function adminView() {
     (a) => `<div class="rowitem"><div class="grow"><h3>${E(T(actionsText[a.act]))}${a.role && a.act !== "remove" ? " · " + E(T(roleNames[a.role])) : ""}${a.until ? " · " + (a.until > 4e12 ? T("Бессрочно|Doimiy") : stamp(a.until)) : ""} · ${E(name(a.by))}${person(a.target).id ? " → " + E(name(a.target)) : ""}</h3><div class="sub code">${E(a.target)} · ${E(a.by)}</div></div><small>${stamp(a.at)}</small></div>`
   ).join("") || empty("Журнал пуст|Jurnal bo‘sh")}</div>` : tab === "posts" ? postGrid(all("posts")) : `<div class="bar">${queryBox("Логин или ID|Login yoki ID")}${filterSel("role", roleNames, "Все роли|Barcha rollar")}</div>
  <div class="panel">${people.filter((p) => match("role", p.role) && matches([nameOf(p), p.handle, p.id, p.adv])).map(
-    (p) => `<div class="rowitem wrap">${who(p.id, "@" + p.handle)}<div class="tags">${tag(roleNames[p.role])}${muted(p) ? tag("Мут|Cheklangan", "wait") : ""}${p.blocked ? tag("Блок|Blok", "bad") : ""}${canManage(p, true) ? B("manage:" + p.id, "Настроить|Sozlash", "edit", "btn sm") : ""}</div></div>`
+    (p) => `<div class="rowitem wrap">${who(p.id, p.handle ? "@" + p.handle : p.email || p.id)}<div class="tags">${tag(roleNames[p.role])}${muted(p) ? tag("Мут|Cheklangan", "wait") : ""}${p.blocked ? tag("Блок|Blok", "bad") : ""}${canManage(p, true) ? B("manage:" + p.id, "Настроить|Sozlash", "edit", "btn sm") : ""}</div></div>`
   ).join("") || empty("Никого не нашли|Hech kim topilmadi", resetLink())}</div>`));
 }
 function applicationsGrid() {
