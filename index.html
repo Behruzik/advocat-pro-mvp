@@ -3726,7 +3726,7 @@ function errorText(e) {
   if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found", "auth/invalid-email"].includes(
     e.code
   ))
-    return T("Проверьте email и пароль.|Email va parolni tekshiring.");
+    return T("Проверьте email и пароль. Если входили через Google, нажмите «Продолжить с Google» или «Забыли пароль?».|Email va parolni tekshiring. Google orqali kirgan bo‘lsangiz, «Google orqali davom etish» yoki «Parolni unutdingizmi?» tugmasini bosing.");
   return T(
     messages[e.code] || "Не удалось выполнить действие. Проверьте подключение и повторите.|Amal bajarilmadi. Internetni tekshirib qayta urinib ko‘ring."
   );
@@ -4160,47 +4160,8 @@ async function api(path, data = {}, user = auth?.currentUser) {
   const cleanPath = String(path || "").replace(/^\/+/, "");
   const currentUser = user || auth?.currentUser || null;
 
-  if (cleanPath === "auth" || cleanPath.startsWith("auth/")) {
-    const action = data?.action || cleanPath.split("/")[1] || "login";
-    const email = String(data?.email || "").trim();
-    const password = String(data?.password || "");
-
-    if (action === "logout" || action === "signout") {
-      if (A?.signOut && auth) await A.signOut(auth);
-      return { ok: true };
-    }
-
-    if (action === "reset" || action === "resetPassword") {
-      if (!email) fail("Укажите электронную почту.|Elektron pochtani kiriting.");
-      await A.sendPasswordResetEmail(auth, email);
-      return { ok: true, sent: true };
-    }
-
-    if (action === "register" || action === "signup") {
-      if (!email || !password) fail("Заполните email и пароль.|Email va parolni kiriting.");
-      const cred = await A.createUserWithEmailAndPassword(auth, email, password);
-      const u = cred.user;
-      if (db && F?.setDoc) {
-        await F.setDoc(
-          ref("people", u.uid),
-          {
-            id: u.uid,
-            email: u.email || email,
-            first: String(data?.first || "").trim(),
-            last: String(data?.last || "").trim(),
-            role: "client",
-            createdAt: now()
-          },
-          { merge: true }
-        );
-      }
-      return { ok: true, uid: u.uid };
-    }
-
-    if (!email || !password) fail("Заполните email и пароль.|Email va parolni kiriting.");
-    const cred = await A.signInWithEmailAndPassword(auth, email, password);
-    return { ok: true, uid: cred.user.uid };
-  }
+  // Сервера нет: вход, регистрацию и сброс пароля выполняет signIn() напрямую через Firebase Auth.
+  if (cleanPath === "auth") return { ok: true };
 
   if (cleanPath === "session" || cleanPath === "me") {
     if (!currentUser) {
@@ -4208,6 +4169,18 @@ async function api(path, data = {}, user = auth?.currentUser) {
         friendly: true,
         code: "unauthenticated",
         status: 401
+      });
+    }
+    // Без сервера профиль при первом входе создаём здесь, иначе openCloud() откажет в доступе.
+    const mine = ref("people", currentUser.uid);
+    if (!(await F.getDocFromServer(mine)).exists()) {
+      await F.setDoc(mine, {
+        id: currentUser.uid,
+        email: currentUser.email || "",
+        first: String(data?.first || "").trim(),
+        last: String(data?.last || "").trim(),
+        role: "client",
+        createdAt: now()
       });
     }
     const token = await currentUser.getIdToken();
@@ -4360,7 +4333,7 @@ async function signIn(d, googleMode = false) {
     authPending = false;
     if (btn) btn.innerHTML = label;
     controls.forEach((el) => el.disabled = false);
-    if (form?.elements.password) form.elements.password.value = "";
+    
   }
 }
 function clearSession() {
@@ -4405,6 +4378,7 @@ function blocked() {
 }
 function startSession() {
   const user = uid, sid = activeSid;
+  if (!sid) return; // серверных сессий нет — отслеживать нечего
   const lost = () => {
     if (uid === user && sid === activeSid) {
       clearSession();
