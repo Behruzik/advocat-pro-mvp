@@ -4872,7 +4872,7 @@ function professionalStatus(p, a) {
 var share = null;
 var GEO_TTL = 18e4;
 function sendPoint() {
-  if (!share?.point || !professional(me())) return;
+  if (!share?.point || !isLawRole(me())) return;
   const p = me(), d = { ...share.point, at: now() };
   for (const k of ["first", "last", "handle", "city", "region", "spec", "specs", "years", "price", "bio"])
     if (p[k] !== void 0) d[k] = p[k];
@@ -4915,7 +4915,7 @@ document.addEventListener("click", (e) => {
   }
 });
 function shareCard() {
-  return `<div class="card stack"><h2>${T("Моя точка на карте|Xaritadagi nuqtam")}</h2>${professional(me()) ? `<button type="button" class="btn primary" id="shareGeo">${share ? T("Выключить геолокацию|Joylashuvni o‘chirish") : T("Показывать клиентам|Mijozlarga ko‘rsatish")}</button><small>${T("Пока включено, клиенты видят ваше точное местоположение. Не закрывайте страницу.|Yoqilgan paytda mijozlar aniq joylashuvingizni ko‘radi. Sahifani yopmang.")}</small>` : `<small>${T("Доступно после проверки лицензии.|Litsenziya tasdiqlangach ochiladi.")}</small>`}</div>`;
+  return `<div class="card stack"><h2>${T("Моя точка на карте|Xaritadagi nuqtam")}</h2><button type="button" class="btn primary" id="shareGeo">${share ? T("Выключить геолокацию|Joylashuvni o‘chirish") : T("Показывать клиентам|Mijozlarga ko‘rsatish")}</button><small>${T("Пока включено, клиенты видят ваше точное местоположение. Не закрывайте страницу.|Yoqilgan paytda mijozlar aniq joylashuvingizni ko‘radi. Sahifani yopmang.")}</small></div>`;
 }
 function profileView() {
   let p = me(), c = myPrivate(), a = raw("applications", uid);
